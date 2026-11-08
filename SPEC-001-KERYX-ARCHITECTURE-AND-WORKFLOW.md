@@ -141,9 +141,9 @@ D:\Programmeren\Keryx\
 
 ---
 
-## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-017`)
+## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-021`)
 
-Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `tests/keryx_core_invariants_tests.rs` en `tests/keryx_services_tests.rs` (`rstest`, `proptest`, `mockall`).
+Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `tests/keryx_core_invariants_tests.rs`, `tests/keryx_services_tests.rs` en `tests/keryx_ui_studio_tests.rs` (`rstest`, `proptest`, `mockall`).
 
 | Test ID | Onderdeel | Eis & Invariant |
 | :--- | :--- | :--- |
@@ -164,3 +164,7 @@ Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `te
 | **`TC-KRX-015`** | Whisper Transcript & Word-Bounded SRT | `WhisperTranscriptService` deserialiseert segment- en woord-timestamps uit Whisper JSON; `build_srt_for_window` genereert woord-nauwkeurige SRT-ondertitels binnen elk tijdsvenster, wikkelt regels af conform `max_chars_per_line` uit `ChurchProfile` en past fonetische correcties toe. |
 | **`TC-KRX-016`** | YouTube OAuth Token & REST Payload Builder | `OAuthTokenRecord` valideert de aanwezigheid van `readonly`, `upload` en `force-ssl`; `YouTubeClient` bouwt conforme YouTube Data API v3 JSON-payloads voor `videos.insert` en `videos.update`. |
 | **`TC-KRX-017`** | End-to-End Pipeline Orchestrator with 3 Gates | `PipelineOrchestrator` voert de 6 pipeline-stappen stapsgewijs uit en stopt deterministisch bij Gate 1, Gate 2 en Gate 3 zolang de menselijke goedkeuring ontbreekt. |
+| **`TC-KRX-018`** | macOS Studio Shell & Navigation | `StudioShell` implementeert de 3-koloms layout via `MacSplitView` (linker navigatie `MacOutlineView`, centrale werkruimte, rechter inspector met `MacForm`), `MacMenuBar` (File/Edit/Service/View), `MacCanvasFooter` (24pt deterministische footer met status en zoom), `MacToastManager` en `NSUndoManager`. |
+| **`TC-KRX-019`** | Step 1 & 2 Ingest, Cut & Audio-Zones | `StepIngestCut` & `StepAudioZones` tonen `MacPathControl` voor preekscript en videobestand; `MacTrimScrubber` met gemarkeerde `MacTimelineZone`s (`ClosedMic` 0..351s, `OpenMic` 351..3849s), versleepbare in/out handles en playhead; `MacLevelIndicator` voor LUFS monitoring (-44.0 raw vs -13.0 restored) en True Peak; `MacProgressIndicator` (`Bar` & `Spinning`); Gate 1 Approval Button (`MacButtonCell`). |
+| **`TC-KRX-020`** | Step 3 Text & YouTube Metadata | `StepTextMetadata` bevat `MacSegmentedControl` voor omschakeling tussen Uitgeschreven Preek (.md) en YouTube Metadata; `MacTableView` voor Hoofdstukken en Q&A vraag/antwoord-paren; `MacTokenField` voor YouTube tags met budget teller (`<= 500` tekens); vergrendelde kerk-footer uit `ChurchProfile` (`www.ebghetbaken.nl`, `evangelische baptistengemeente`); Gate 2 Approval Button (`MacButtonCell`) en 'Werk YouTube-beschrijving bij' knop. |
+| **`TC-KRX-021`** | Step 4 Shorts Studio & Headless UI Render Tests | `StepShortsStudio` toont 9:16 Preview weergave (`MacThumbnailCell` / `MacCard`) voor geselecteerde shorts (*"Bij geen van beide!"* en *"Aan de andere kant van het graf"*); `MacTableView` voor woord-getimede `.srt` ondertitelregels; `MacSegmentedControl` + `MacTokenField` voor YouTube Shorts en Instagram Reels captions/hashtags; Gate 3 Approval Button (`MacButtonCell`, alleen actief indien preview-pad aanwezig). |
