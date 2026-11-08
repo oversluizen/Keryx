@@ -141,9 +141,9 @@ D:\Programmeren\Keryx\
 
 ---
 
-## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-012`)
+## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-017`)
 
-Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `tests/keryx_core_invariants_tests.rs` (`rstest`, `proptest`, `mockall`).
+Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `tests/keryx_core_invariants_tests.rs` en `tests/keryx_services_tests.rs` (`rstest`, `proptest`, `mockall`).
 
 | Test ID | Onderdeel | Eis & Invariant |
 | :--- | :--- | :--- |
@@ -159,3 +159,8 @@ Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `te
 | **`TC-KRX-010`** | YouTube OAuth Scope Completeness | De YouTube-authenticatieconfiguratie vereist alle drie de scopes (`youtube.readonly`, `youtube.upload`, `youtube.force-ssl`) zodat zowel het ophalen van verborgen streams, het uploaden van nieuwe video's als het in-place bijwerken van bestaande beschrijvingen (`videos.update`) werkt. |
 | **`TC-KRX-011`** | SQLite Schema v2 $\rightarrow$ v3 Non-Destructive Migration | `Storage::migrate_to_v3` waardeert een bestaande `sermons.db` (schema v2 met 241 video's) op naar v3 (`audio_zones`, `sermon_chapters`, `sermon_shorts`) met 0% dataverlies van bestaande rijen. |
 | **`TC-KRX-012`** | GL-1015 Architecture Guard | `architecture_guard_tests.rs` slaagt 100%: alle `.rs`-bestanden in `src/` zijn $< 400$ eSLOC, bevatten 0% hardcoded kleuren/afmetingen/constanten, en `src/main.rs` declareert `#![cfg_attr(not(test), windows_subsystem = "windows")]`. |
+| **`TC-KRX-013`** | FFmpeg CLI Invariants & ASTats Parser | `ProcessFfmpegRunner` genereert getypeerde CLI-argumenten zonder shell-injectie voor extractie, twee-zone restauratie, 9:16 preview frames en short MP4 render (+faststart, SAR 1:1, DAR 9/16, CRF/bitrate uit config); `parse_astats_rms_log` extraheert nauwkeurige seconde-luidheidssamples. |
+| **`TC-KRX-014`** | Local Ollama LLM Protocol & Fallback | `OllamaProtocolBuilder` genereert de gestructureerde JSON-verzoeken voor Ollama met temperatuur en context window; schakelt bij een fout in het primaire model (`qwen3.5:9b`) deterministisch over naar fallback (`gemma4:latest`); parseert en valideert grensdetectie, analyse en shorts-voorstellen. |
+| **`TC-KRX-015`** | Whisper Transcript & Word-Bounded SRT | `WhisperTranscriptService` deserialiseert segment- en woord-timestamps uit Whisper JSON; `build_srt_for_window` genereert woord-nauwkeurige SRT-ondertitels binnen elk tijdsvenster, wikkelt regels af conform `max_chars_per_line` uit `ChurchProfile` en past fonetische correcties toe. |
+| **`TC-KRX-016`** | YouTube OAuth Token & REST Payload Builder | `OAuthTokenRecord` valideert de aanwezigheid van `readonly`, `upload` en `force-ssl`; `YouTubeClient` bouwt conforme YouTube Data API v3 JSON-payloads voor `videos.insert` en `videos.update`. |
+| **`TC-KRX-017`** | End-to-End Pipeline Orchestrator with 3 Gates | `PipelineOrchestrator` voert de 6 pipeline-stappen stapsgewijs uit en stopt deterministisch bij Gate 1, Gate 2 en Gate 3 zolang de menselijke goedkeuring ontbreekt. |
