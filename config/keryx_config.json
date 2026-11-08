@@ -1,0 +1,70 @@
+{
+  "app_name": "Keryx",
+  "version": "0.1.0-alpha",
+  "paths": {
+    "database_path": "D:/SermonProcessor/db/sermons.db",
+    "temp_downloads_dir": "E:/SermonProcessor/Temp/Downloads",
+    "temp_audio_dir": "E:/SermonProcessor/Temp/Audio",
+    "temp_clips_dir": "E:/SermonProcessor/Temp/Clips",
+    "output_podcast_dir": "E:/SermonProcessor/Output/Podcast",
+    "output_shorts_dir": "E:/SermonProcessor/Output/Shorts",
+    "archive_transcripts_dir": "D:/SermonProcessor/Archive/Transcripts",
+    "church_profile_path": "config/church_profile.json"
+  },
+  "whisper": {
+    "model_name": "large-v3-turbo",
+    "language": "nl",
+    "word_timestamps": true,
+    "beam_size": 5
+  },
+  "llm_ollama": {
+    "endpoint_url": "http://127.0.0.1:11434",
+    "primary_model": "qwen3.5:9b",
+    "fallback_model": "gemma4:latest",
+    "temperature": 0.2,
+    "context_window_tokens": 16384
+  },
+  "audio_restoration": {
+    "window_seconds": 1.0,
+    "zone_jump_threshold_db": 10.0,
+    "min_zone_duration_seconds": 15.0,
+    "target_lufs": -13.0,
+    "true_peak_ceiling_dbfs": -1.0,
+    "crossfade_duration_seconds": 0.4,
+    "closed_mic_zone_preset": {
+      "highpass_hz": 135.0,
+      "lowpass_hz": 7200.0,
+      "eq_mud_cut_hz": 300.0,
+      "eq_mud_cut_db": -3.5,
+      "eq_presence_hz": 2800.0,
+      "eq_presence_db": 2.0,
+      "afftdn_nr_db": 10.0,
+      "dfn_atten_limit_db": 6.5,
+      "wet_dry_mix_ratio": 0.7
+    },
+    "open_mic_zone_preset": {
+      "highpass_hz": 80.0,
+      "afftdn_nr_db": 8.0,
+      "dfn_atten_limit_db": 0.0,
+      "wet_dry_mix_ratio": 0.0
+    }
+  },
+  "shorts_constraints": {
+    "target_min_seconds": 45.0,
+    "target_optimal_max_seconds": 85.0,
+    "instagram_reel_recommended_max_seconds": 90.0,
+    "youtube_short_hard_max_seconds": 180.0,
+    "video_crf": 21,
+    "audio_bitrate_kbps": 192
+  },
+  "youtube_oauth": {
+    "keyring_service": "SermonProcessor",
+    "keyring_token_key": "youtube_oauth_token",
+    "required_scopes": [
+      "https://www.googleapis.com/auth/youtube.readonly",
+      "https://www.googleapis.com/auth/youtube.upload",
+      "https://www.googleapis.com/auth/youtube.force-ssl"
+    ],
+    "max_tags_total_chars": 500
+  }
+}

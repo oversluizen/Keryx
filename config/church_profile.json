@@ -1,0 +1,34 @@
+{
+  "profile_id": "ebg-het-baken-eindhoven",
+  "church_name": "Evangelische Baptistengemeente Het Baken",
+  "short_name": "EBG Het Baken",
+  "city": "Eindhoven",
+  "website_url": "https://www.ebghetbaken.nl",
+  "youtube_channel_id": "UCZVxjzcHowyzMP3sWpzGxBw",
+  "youtube_category_id": "29",
+  "default_privacy_status": "public",
+  "locked_footer_template": "⛪ Over EBG Het Baken Eindhoven:\nWij zijn een eigentijdse, gastvrije evangelische baptistengemeente in Eindhoven. Iedereen is van harte welkom bij onze zondagse diensten!\n• Website: https://www.ebghetbaken.nl\n• Locatie: Eindhoven\n• Spreker: {speaker_name}\n• Opnamedatum: {service_date}",
+  "source_video_geometry": {
+    "source_width": 1920,
+    "source_height": 1080,
+    "slide_rect": { "x": 0, "y": 218, "width": 1126, "height": 643 },
+    "camera_rect": { "x": 1340, "y": 317, "width": 540, "height": 447 },
+    "burned_logo_rect": { "x": 1520, "y": 890, "width": 390, "height": 185 }
+  },
+  "shorts_stack_layout": {
+    "canvas_width": 1080,
+    "canvas_height": 1920,
+    "background_hex": "#FFFFFF",
+    "logo_zone": { "y": 30, "height": 190 },
+    "slide_zone": { "x": 0, "y": 250, "width": 1080, "height": 617 },
+    "camera_zone": { "x": 0, "y": 867, "width": 1080, "height": 894 },
+    "subtitle_zone": {
+      "y": 1761,
+      "height": 159,
+      "font_size_pt": 9,
+      "max_chars_per_line": 32,
+      "text_color_ass": "&H101210&",
+      "bold": true
+    }
+  }
+}
