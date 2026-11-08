@@ -1,0 +1,181 @@
+//! Church metadata profile and splitscreen geometry models.
+
+use crate::error::KeryxError;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
+
+/// Specification of church profile metadata, branding, and video layouts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChurchProfile {
+    /// Unique profile identifier.
+    pub profile_id: String,
+    /// Canonical full church name.
+    pub church_name: String,
+    /// Short display name.
+    pub short_name: String,
+    /// Municipality or city.
+    pub city: String,
+    /// Official verified website URL.
+    pub website_url: String,
+    /// YouTube channel identifier.
+    pub youtube_channel_id: String,
+    /// YouTube category numeric code (e.g. "29" for Nonprofits & Activism).
+    pub youtube_category_id: String,
+    /// Default upload privacy status (`public`, `unlisted`, `private`).
+    pub default_privacy_status: String,
+    /// Invariant YouTube description footer template.
+    pub locked_footer_template: String,
+    /// Raw livestream splitscreen coordinate boundaries.
+    pub source_video_geometry: SourceVideoGeometry,
+    /// Composition target geometry for 9:16 Shorts stack.
+    pub shorts_stack_layout: ShortsStackLayout,
+}
+
+/// 16:9 source livestream bounding boxes for dia, speaker, and logo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceVideoGeometry {
+    /// Native source video width in pixels (e.g. 1920).
+    pub source_width: u32,
+    /// Native source video height in pixels (e.g. 1080).
+    pub source_height: u32,
+    /// Slide presentation window crop rectangle.
+    pub slide_rect: CropRect,
+    /// Pulpit camera box crop rectangle.
+    pub camera_rect: CropRect,
+    /// Live stream burned logo crop rectangle.
+    pub burned_logo_rect: CropRect,
+}
+
+/// Generic pixel-aligned crop rectangle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CropRect {
+    /// Horizontal offset from origin.
+    pub x: u32,
+    /// Vertical offset from origin.
+    pub y: u32,
+    /// Width dimension.
+    pub width: u32,
+    /// Height dimension.
+    pub height: u32,
+}
+
+/// Stack layout parameters for vertical 9:16 short video compositions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShortsStackLayout {
+    /// Target canvas width in pixels (e.g. 1080).
+    pub canvas_width: u32,
+    /// Target canvas height in pixels (e.g. 1920).
+    pub canvas_height: u32,
+    /// Solid background hex code string (e.g. "#FFFFFF").
+    pub background_hex: String,
+    /// Header logo positioning zone.
+    pub logo_zone: LogoZone,
+    /// Upper middle slide window placement zone.
+    pub slide_zone: ZoneRect,
+    /// Lower middle camera video placement zone.
+    pub camera_zone: ZoneRect,
+    /// Bottom subtitle caption placement zone.
+    pub subtitle_zone: SubtitleZone,
+}
+
+/// Vertical positioning for church logo banner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogoZone {
+    /// Top vertical offset in pixels.
+    pub y: u32,
+    /// Bounding height in pixels.
+    pub height: u32,
+}
+
+/// Target placement bounds in vertical stack composition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZoneRect {
+    /// Horizontal coordinate.
+    pub x: u32,
+    /// Vertical coordinate.
+    pub y: u32,
+    /// Bounding width.
+    pub width: u32,
+    /// Bounding height.
+    pub height: u32,
+}
+
+/// Subtitle rendering style and bounding constraints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtitleZone {
+    /// Vertical baseline offset.
+    pub y: u32,
+    /// Height allocation.
+    pub height: u32,
+    /// Font size in typography points.
+    pub font_size_pt: u32,
+    /// Max line length before word wrap.
+    pub max_chars_per_line: u32,
+    /// Advanced SubStation Alpha format color code.
+    pub text_color_ass: String,
+    /// Whether bold font weight is enforced.
+    pub bold: bool,
+}
+
+impl ChurchProfile {
+    /// Deserializes a church profile from a JSON file path.
+    pub fn load_from_path(path: &Path) -> Result<Self, KeryxError> {
+        let content = fs::read_to_string(path)?;
+        let profile: Self = serde_json::from_str(&content)?;
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    /// Validates required fields and normative church profile invariants.
+    pub fn validate(&self) -> Result<(), KeryxError> {
+        if self.profile_id.trim().is_empty() {
+            return Err(KeryxError::Validation(
+                "profile_id must not be empty".to_string(),
+            ));
+        }
+        if self.church_name.trim().is_empty() {
+            return Err(KeryxError::Validation(
+                "church_name must not be empty".to_string(),
+            ));
+        }
+        if self.website_url.trim().is_empty() {
+            return Err(KeryxError::Validation(
+                "website_url must not be empty".to_string(),
+            ));
+        }
+        if !self.website_url.contains("ebghetbaken.nl") {
+            return Err(KeryxError::Validation(
+                "website_url must point to ebghetbaken.nl".to_string(),
+            ));
+        }
+        if !self.locked_footer_template.contains("{speaker_name}")
+            || !self.locked_footer_template.contains("{service_date}")
+        {
+            return Err(KeryxError::Validation(
+                "locked_footer_template must contain {speaker_name} and {service_date}".to_string(),
+            ));
+        }
+        if self.source_video_geometry.source_width == 0
+            || self.source_video_geometry.source_height == 0
+        {
+            return Err(KeryxError::Validation(
+                "source_video_geometry dimensions must be positive".to_string(),
+            ));
+        }
+        if self.shorts_stack_layout.canvas_width == 0 || self.shorts_stack_layout.canvas_height == 0
+        {
+            return Err(KeryxError::Validation(
+                "shorts_stack_layout dimensions must be positive".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Renders the locked church footer with guaranteed invariant metadata.
+    pub fn render_locked_footer(&self, speaker_name: &str, service_date: &str) -> String {
+        self.locked_footer_template
+            .replace("{speaker_name}", speaker_name)
+            .replace("{service_date}", service_date)
+    }
+}

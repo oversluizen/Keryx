@@ -262,7 +262,8 @@ fn test_guard_zero_hardcoded_colors_in_ui_components() {
 
     for file_path in &files {
         let file_str = file_path.to_string_lossy();
-        if file_str.contains("theme") || file_str.contains("token") || file_str.contains("palette") {
+        if file_str.contains("theme") || file_str.contains("token") || file_str.contains("palette")
+        {
             continue;
         }
 
@@ -456,4 +457,3 @@ fn test_guard_windows_gui_subsystem_attribute() {
         );
     }
 }
-

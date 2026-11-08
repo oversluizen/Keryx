@@ -4,5 +4,15 @@
 
 #![deny(missing_docs)]
 
-/// Crate version extracted from `Cargo.toml`.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub mod config;
+pub mod domain;
+pub mod error;
+pub mod services;
+pub mod storage;
+
+pub use error::KeryxError;
+
+/// Returns the crate version extracted from `Cargo.toml`.
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}

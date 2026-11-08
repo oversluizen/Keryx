@@ -2,5 +2,5 @@
 //! Keryx Desktop Studio binary entrypoint.
 
 fn main() {
-    let _version = keryx::VERSION;
+    let _version = keryx::version();
 }
