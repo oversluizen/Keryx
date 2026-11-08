@@ -7,7 +7,8 @@
 use crate::ui::theme::StudioThemeTokens;
 use egui::Ui;
 use egui_macview::{
-    MacButtonCell, MacSegmentedControl, MacTableColumn, MacTableView, MacTheme, MacTokenField,
+    MacButtonCell, MacCard, MacInputCell, MacSegmentedControl, MacTableColumn, MacTableView,
+    MacTheme, MacTokenField,
 };
 use std::collections::BTreeSet;
 
@@ -88,7 +89,6 @@ impl StepTextMetadata {
             return 0;
         }
         let total_chars: usize = self.tags.iter().map(|t| t.len()).sum();
-        // Each tag incurs 1 separator character in YouTube's counting budget
         total_chars + self.tags.len()
     }
 
@@ -135,14 +135,22 @@ impl StepTextMetadata {
         ui.add_space(tokens.panel_padding);
 
         if self.selected_tab == 0 {
-            // View 1: Markdown Sermon Transcript Editor
+            // View 1: Markdown Sermon Transcript Viewer in MacCard
             ui.label(
                 egui::RichText::new("Spreektekst Transcript (Schoon Markdown):")
                     .strong()
                     .color(theme.label()),
             );
             ui.add_space(tokens.row_spacing);
-            ui.text_edit_multiline(&mut self.markdown_text);
+            MacCard::new()
+                .theme(theme)
+                .show_content(ui, |card_ui, _style| {
+                    card_ui.label(
+                        egui::RichText::new(&self.markdown_text)
+                            .monospace()
+                            .color(theme.label()),
+                    );
+                });
         } else {
             // View 2: YouTube Metadata & Publishing
             ui.label(
@@ -150,7 +158,11 @@ impl StepTextMetadata {
                     .strong()
                     .color(theme.label()),
             );
-            ui.text_edit_singleline(&mut self.youtube_title);
+            MacInputCell::new("yt_title_input", &mut self.youtube_title)
+                .placeholder("Voer YouTube videotitel in...")
+                .width(tokens.short_preview_width * 2.0)
+                .theme(theme)
+                .show(ui);
 
             ui.add_space(tokens.row_spacing);
 
@@ -159,20 +171,29 @@ impl StepTextMetadata {
                     .strong()
                     .color(theme.label()),
             );
-            ui.text_edit_multiline(&mut self.youtube_description);
+            MacCard::new()
+                .theme(theme)
+                .show_content(ui, |card_ui, _style| {
+                    card_ui
+                        .label(egui::RichText::new(&self.youtube_description).color(theme.label()));
+                });
 
             ui.add_space(tokens.row_spacing);
 
-            // Locked Church Footer (Read-only)
+            // Locked Church Footer (Read-only in MacCard)
             ui.label(
                 egui::RichText::new("Vergrendeld Kerkprofiel & Footer (Onwijzigbaar):")
                     .color(theme.secondary_label()),
             );
-            ui.label(
-                egui::RichText::new(&self.locked_church_footer)
-                    .monospace()
-                    .color(theme.secondary_label()),
-            );
+            MacCard::new()
+                .theme(theme)
+                .show_content(ui, |card_ui, _style| {
+                    card_ui.label(
+                        egui::RichText::new(&self.locked_church_footer)
+                            .monospace()
+                            .color(theme.secondary_label()),
+                    );
+                });
 
             ui.add_space(tokens.panel_padding);
 

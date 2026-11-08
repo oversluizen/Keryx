@@ -261,12 +261,6 @@ fn test_guard_zero_hardcoded_colors_in_ui_components() {
     let mut violations = Vec::new();
 
     for file_path in &files {
-        let file_str = file_path.to_string_lossy();
-        if file_str.contains("theme") || file_str.contains("token") || file_str.contains("palette")
-        {
-            continue;
-        }
-
         let content = fs::read_to_string(file_path)
             .unwrap_or_else(|e| panic!("Failed to read {}: {e}", file_path.display()));
         let relative_path = file_path
@@ -285,11 +279,13 @@ fn test_guard_zero_hardcoded_colors_in_ui_components() {
                 "Color32::from_rgb(",
                 "Color32::from_rgba_premultiplied(",
                 "Color32::from_rgba_unmultiplied(",
+                "Color32::from_hex(",
+                "Color32::from_gray(",
             ] {
                 if code_part.contains(forbidden_pattern) {
                     violations.push(format!(
                         "  - {relative_path}:{line_num}: Inline color constructor `{forbidden_pattern}` forbidden. \
-                         All colors must resolve via theme or tokens."
+                         All colors must resolve via egui_macview::MacTheme."
                     ));
                 }
             }
@@ -316,6 +312,54 @@ fn test_guard_zero_hardcoded_colors_in_ui_components() {
              Found {} hardcoded color violations in UI components:\n{}\n\
              Remediation: All colors must be sourced from dynamic theme/token resolvers.\n",
             violations.len(),
+            violations.join("\n")
+        );
+    }
+}
+
+// ============================================================================
+// Guardrail 2b: Pure MacView AppKit Widgets Invariant (GL-1015)
+// ============================================================================
+
+#[test]
+fn test_guard_pure_macview_appkit_widgets_in_ui() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ui_dir = manifest_dir.join("src").join("ui");
+
+    let mut files = Vec::new();
+    collect_rs_files(&ui_dir, &mut files);
+    assert!(!files.is_empty(), "No UI files found in src/ui");
+
+    let mut violations = Vec::new();
+    for file_path in &files {
+        let content = fs::read_to_string(file_path).unwrap();
+        let relative_path = file_path
+            .strip_prefix(manifest_dir)
+            .unwrap_or(file_path)
+            .to_string_lossy();
+
+        for (line_idx, line) in content.lines().enumerate() {
+            let code_part = line.split("//").next().unwrap_or("").trim();
+            if code_part.contains("ScrollArea::") {
+                violations.push(format!(
+                    "  - {relative_path}:{}: Raw egui::ScrollArea forbidden. Use MacScrollView.",
+                    line_idx + 1
+                ));
+            }
+            if code_part.contains("text_edit_singleline(")
+                || code_part.contains("text_edit_multiline(")
+            {
+                violations.push(format!(
+                    "  - {relative_path}:{}: Raw egui text_edit forbidden. Use MacInputCell or MacCard.",
+                    line_idx + 1
+                ));
+            }
+        }
+    }
+
+    if !violations.is_empty() {
+        panic!(
+            "\n[FATAL ARCHITECTURE GUARD VIOLATION] Pure MacView AppKit Invariant:\n{}\n",
             violations.join("\n")
         );
     }

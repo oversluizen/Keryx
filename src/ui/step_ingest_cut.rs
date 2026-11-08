@@ -6,7 +6,9 @@
 
 use crate::ui::theme::StudioThemeTokens;
 use egui::Ui;
-use egui_macview::{MacPathComponent, MacPathControl, MacTheme, MacTimelineZone, MacTrimScrubber};
+use egui_macview::{
+    MacCard, MacPathComponent, MacPathControl, MacTheme, MacTimelineZone, MacTrimScrubber,
+};
 
 /// Step 1 State and Controller: Source media ingest and temporal trim boundaries.
 #[derive(Debug, Clone)]
@@ -87,7 +89,7 @@ impl StepIngestCut {
 
         ui.add_space(tokens.panel_padding);
 
-        // Trim Scrubber with Timeline Zones
+        // Trim Scrubber with Timeline Zones and Audio Waveform
         ui.label(
             egui::RichText::new("Tijdlijn & Trim-grenzen (In / Out):")
                 .strong()
@@ -117,6 +119,7 @@ impl StepIngestCut {
             &mut out_sec,
             &mut playhead_sec,
         )
+        .waveform(&tokens.sample_waveform)
         .zones(&zones)
         .height(tokens.scrubber_height)
         .theme(theme);
@@ -129,13 +132,18 @@ impl StepIngestCut {
 
         ui.add_space(tokens.row_spacing);
 
-        // Summary row
+        // Summary row inside MacCard
         let summary_text = format!(
-            "In: {:.1}s  |  Uit: {:.1}s  |  Lengte: {:.1}s",
+            "In: {:.1}s  |  Uit: {:.1}s  |  Geknipte Duur: {:.1}s  |  Totaal: {:.1}s",
             self.in_point_sec,
             self.out_point_sec,
-            self.out_point_sec - self.in_point_sec
+            self.out_point_sec - self.in_point_sec,
+            self.duration_sec
         );
-        ui.label(egui::RichText::new(summary_text).color(theme.secondary_label()));
+        MacCard::new()
+            .theme(theme)
+            .show_content(ui, |card_ui, _style| {
+                card_ui.label(egui::RichText::new(summary_text).color(theme.label()));
+            });
     }
 }

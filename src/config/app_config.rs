@@ -164,13 +164,11 @@ pub struct YouTubeOAuthConfig {
     pub max_tags_total_chars: usize,
 }
 
-/// Configuration for Studio UI appearance and surface design tokens.
+/// Configuration for Studio UI appearance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiConfig {
     /// Default appearance mode ("aqua", "anthracite", or "dark_aqua").
     pub default_appearance: String,
-    /// Surface color tokens for each appearance mode.
-    pub surface_tokens: SurfaceTokensConfig,
 }
 
 impl UiConfig {
@@ -188,81 +186,6 @@ impl UiConfig {
         }
         Ok(())
     }
-}
-
-/// Surface tokens mapped by appearance mode.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SurfaceTokensConfig {
-    /// Light mode palette tokens.
-    pub aqua: SurfacePaletteConfig,
-    /// Anthracite intermediate mode palette tokens.
-    pub anthracite: SurfacePaletteConfig,
-    /// Dark mode palette tokens.
-    pub dark_aqua: SurfacePaletteConfig,
-}
-
-impl SurfaceTokensConfig {
-    /// Returns the palette config for a given mode string ("aqua", "anthracite", "dark_aqua").
-    pub fn palette_for_mode(&self, mode: &str) -> &SurfacePaletteConfig {
-        match mode.to_ascii_lowercase().as_str() {
-            "aqua" => &self.aqua,
-            "dark_aqua" => &self.dark_aqua,
-            _ => &self.anthracite,
-        }
-    }
-}
-
-impl Default for SurfaceTokensConfig {
-    fn default() -> Self {
-        Self {
-            aqua: SurfacePaletteConfig {
-                panel_fill: [236, 236, 236, 255],
-                window_fill: [236, 236, 236, 255],
-                faint_bg_color: [244, 245, 245, 255],
-                extreme_bg_color: [255, 255, 255, 255],
-                control_bg: [255, 255, 255, 255],
-                separator: [213, 213, 213, 255],
-                text_primary: [38, 38, 38, 255],
-            },
-            anthracite: SurfacePaletteConfig {
-                panel_fill: [50, 54, 62, 255],
-                window_fill: [50, 54, 62, 255],
-                faint_bg_color: [43, 46, 53, 255],
-                extreme_bg_color: [34, 37, 43, 255],
-                control_bg: [60, 64, 73, 255],
-                separator: [72, 77, 87, 255],
-                text_primary: [236, 238, 242, 255],
-            },
-            dark_aqua: SurfacePaletteConfig {
-                panel_fill: [50, 50, 50, 255],
-                window_fill: [50, 50, 50, 255],
-                faint_bg_color: [30, 30, 30, 255],
-                extreme_bg_color: [20, 20, 20, 255],
-                control_bg: [30, 30, 30, 255],
-                separator: [71, 71, 71, 255],
-                text_primary: [220, 220, 220, 255],
-            },
-        }
-    }
-}
-
-/// Color tokens for surface elements in an appearance mode.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SurfacePaletteConfig {
-    /// Panel fill background RGBA.
-    pub panel_fill: [u8; 4],
-    /// Window fill background RGBA.
-    pub window_fill: [u8; 4],
-    /// Faint background RGBA.
-    pub faint_bg_color: [u8; 4],
-    /// Extreme background RGBA.
-    pub extreme_bg_color: [u8; 4],
-    /// Elevated control background RGBA.
-    pub control_bg: [u8; 4],
-    /// Border and separator RGBA.
-    pub separator: [u8; 4],
-    /// Primary text label RGBA.
-    pub text_primary: [u8; 4],
 }
 
 impl KeryxConfig {

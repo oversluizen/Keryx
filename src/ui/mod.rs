@@ -3,18 +3,24 @@
 //! Grounded in AppKit design language via `egui-macview` v0.5.0,
 //! adhering to GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300).
 
+pub mod inspector_panel;
+pub mod sidebar_panel;
 pub mod step_audio_zones;
 pub mod step_ingest_cut;
 pub mod step_shorts_studio;
 pub mod step_text_metadata;
+pub mod studio_seeder;
 pub mod studio_shell;
 pub mod theme;
 
+pub use inspector_panel::{render_inspector_panel, InspectorParams};
+pub use sidebar_panel::render_sidebar_panel;
 pub use step_audio_zones::StepAudioZones;
 pub use step_ingest_cut::StepIngestCut;
 pub use step_shorts_studio::StepShortsStudio;
 pub use step_text_metadata::StepTextMetadata;
-pub use studio_shell::{StudioShell, StudioTab};
+pub use studio_seeder::seed_workflow_steps;
+pub use studio_shell::{format_tracked_small_caps, StudioShell, StudioTab};
 pub use theme::StudioThemeTokens;
 
 use egui_macview::{theme::MacAppearance, MacTheme};
@@ -30,11 +36,7 @@ impl StudioApp {
     pub fn new(appearance: MacAppearance) -> Self {
         let theme = MacTheme::new(appearance);
         let tokens = StudioThemeTokens::default();
-        let mut shell = StudioShell::new(theme, tokens);
-        let config_path = std::path::Path::new("config/keryx_config.json");
-        if let Ok(config) = crate::config::KeryxConfig::load_from_path(config_path) {
-            shell = shell.with_surface_tokens(config.ui.surface_tokens);
-        }
+        let shell = StudioShell::new(theme, tokens);
         Self { shell }
     }
 }

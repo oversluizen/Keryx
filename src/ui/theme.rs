@@ -2,11 +2,8 @@
 //!
 //! Normative Reference: GL-1015 Regel 3 (Zero Magic Numbers).
 //! All layout dimensions, meter ranges, paddings and bounds resolve
-//! through this token structure.
-
-use crate::config::SurfacePaletteConfig;
-use egui::{Color32, Context, Visuals};
-use egui_macview::theme::MacAppearance;
+//! through this token structure. All theming and colors are 100%
+//! delegated to `egui_macview::MacTheme`.
 
 /// Geometric layout metrics, dimensions and meter thresholds for Keryx Studio.
 #[derive(Debug, Clone)]
@@ -57,6 +54,55 @@ pub struct StudioThemeTokens {
     pub window_initial_width: f32,
     /// Default window initial height.
     pub window_initial_height: f32,
+    /// Minimum window width constraint.
+    pub window_min_width: f32,
+    /// Minimum window height constraint.
+    pub window_min_height: f32,
+    /// Fixed height of the top menu bar.
+    pub menu_bar_height: f32,
+    /// Horizontal leading spacing for menu bar items.
+    pub menu_bar_spacing: f32,
+    /// Fixed height of toolbar segmented control switches.
+    pub toolbar_control_height: f32,
+    /// Minimum width of the center workspace canvas.
+    pub min_center_width: f32,
+    /// Radius of the service health indicator circle.
+    pub status_indicator_radius: f32,
+    /// Inset padding for sidebar outline thumbnails.
+    pub thumbnail_icon_shrink: f32,
+    /// Default ingested sermon trim in-point in seconds.
+    pub default_sermon_in_sec: f32,
+    /// Default ingested sermon trim out-point in seconds.
+    pub default_sermon_out_sec: f32,
+    /// Default ingested sermon duration in seconds.
+    pub default_sermon_duration_sec: f32,
+    /// Default temporal boundary between closed and open mic zones.
+    pub default_sermon_zone_split_sec: f32,
+    /// Default measured ClosedMic LUFS.
+    pub default_closed_mic_lufs: f32,
+    /// Default measured OpenMic LUFS.
+    pub default_open_mic_lufs: f32,
+    /// Default target restored LUFS.
+    pub default_restored_lufs: f32,
+    /// Default true peak decibels.
+    pub default_true_peak_db: f32,
+    /// Maximum YouTube tag budget in characters.
+    pub default_max_tags_budget: usize,
+    /// 64-sample normalized audio waveform profile for sermons.
+    pub sample_waveform: Vec<f32>,
+}
+
+/// Generates a realistic 64-bar sample audio waveform profile for sermons.
+pub fn generate_sample_sermon_waveform() -> Vec<f32> {
+    let mut bars = Vec::with_capacity(64);
+    for i in 0..64 {
+        let phase = (i as f32) / 64.0;
+        let amp = 0.2
+            + 0.6 * (phase * std::f32::consts::PI * 4.0).sin().abs()
+            + 0.15 * (phase * std::f32::consts::PI * 9.0).cos().abs();
+        bars.push(amp.clamp(0.05, 0.95));
+    }
+    bars
 }
 
 impl Default for StudioThemeTokens {
@@ -85,63 +131,24 @@ impl Default for StudioThemeTokens {
             zoom_step: 0.1,
             window_initial_width: 1280.0,
             window_initial_height: 840.0,
+            window_min_width: 900.0,
+            window_min_height: 540.0,
+            menu_bar_height: 24.0,
+            menu_bar_spacing: 8.0,
+            toolbar_control_height: 24.0,
+            min_center_width: 340.0,
+            status_indicator_radius: 3.5,
+            thumbnail_icon_shrink: 3.0,
+            default_sermon_in_sec: 120.0,
+            default_sermon_out_sec: 2480.0,
+            default_sermon_duration_sec: 2595.0,
+            default_sermon_zone_split_sec: 1890.0,
+            default_closed_mic_lufs: -44.0,
+            default_open_mic_lufs: -22.0,
+            default_restored_lufs: -14.0,
+            default_true_peak_db: -1.0,
+            default_max_tags_budget: 500,
+            sample_waveform: generate_sample_sermon_waveform(),
         }
     }
-}
-
-/// Synchronizes `egui::Context` visuals with the configured surface palette for the given appearance mode.
-pub fn apply_appearance_to_ctx(
-    appearance: MacAppearance,
-    ctx: &Context,
-    palette: &SurfacePaletteConfig,
-) {
-    let mut visuals = match appearance {
-        MacAppearance::Aqua => Visuals::light(),
-        MacAppearance::Anthracite | MacAppearance::DarkAqua => Visuals::dark(),
-    };
-
-    visuals.panel_fill = Color32::from_rgba_premultiplied(
-        palette.panel_fill[0],
-        palette.panel_fill[1],
-        palette.panel_fill[2],
-        palette.panel_fill[3],
-    );
-    visuals.window_fill = Color32::from_rgba_premultiplied(
-        palette.window_fill[0],
-        palette.window_fill[1],
-        palette.window_fill[2],
-        palette.window_fill[3],
-    );
-    visuals.faint_bg_color = Color32::from_rgba_premultiplied(
-        palette.faint_bg_color[0],
-        palette.faint_bg_color[1],
-        palette.faint_bg_color[2],
-        palette.faint_bg_color[3],
-    );
-    visuals.extreme_bg_color = Color32::from_rgba_premultiplied(
-        palette.extreme_bg_color[0],
-        palette.extreme_bg_color[1],
-        palette.extreme_bg_color[2],
-        palette.extreme_bg_color[3],
-    );
-    visuals.widgets.noninteractive.bg_fill = Color32::from_rgba_premultiplied(
-        palette.control_bg[0],
-        palette.control_bg[1],
-        palette.control_bg[2],
-        palette.control_bg[3],
-    );
-    visuals.widgets.noninteractive.bg_stroke.color = Color32::from_rgba_premultiplied(
-        palette.separator[0],
-        palette.separator[1],
-        palette.separator[2],
-        palette.separator[3],
-    );
-    visuals.override_text_color = Some(Color32::from_rgba_premultiplied(
-        palette.text_primary[0],
-        palette.text_primary[1],
-        palette.text_primary[2],
-        palette.text_primary[3],
-    ));
-
-    ctx.set_visuals(visuals);
 }

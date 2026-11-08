@@ -7,7 +7,7 @@
 use crate::ui::theme::StudioThemeTokens;
 use egui::Ui;
 use egui_macview::{
-    MacButtonCell, MacLevelIndicator, MacLevelIndicatorStyle, MacProgressControlSize,
+    MacButtonCell, MacCard, MacLevelIndicator, MacLevelIndicatorStyle, MacProgressControlSize,
     MacProgressIndicator, MacTheme,
 };
 
@@ -74,7 +74,6 @@ impl StepAudioZones {
 
         ui.add_space(tokens.row_spacing);
 
-        // Zone Info
         let zone_info = format!(
             "Gedetecteerde Zone-overgang: {:.1}s (Zone A: ClosedMic -> Zone B: OpenMic)",
             self.zone_split_sec
@@ -83,7 +82,7 @@ impl StepAudioZones {
 
         ui.add_space(tokens.panel_padding);
 
-        // LUFS Metering Section
+        // Metering section inside MacCard
         ui.label(
             egui::RichText::new("Luidheidsmonitoring (LUFS & True Peak):")
                 .strong()
@@ -92,61 +91,65 @@ impl StepAudioZones {
 
         let meter_range = tokens.lufs_meter_min..=tokens.lufs_meter_max;
 
-        // Zone A: Raw ClosedMic Level
-        ui.label(
-            egui::RichText::new(format!(
-                "Zone A (Gesloten Microfoon): {:.1} LUFS",
-                self.closed_mic_lufs
-            ))
-            .color(theme.secondary_label()),
-        );
-        MacLevelIndicator::new(self.closed_mic_lufs, meter_range.clone())
-            .warning_value(tokens.lufs_warning_thresh)
-            .critical_value(tokens.lufs_critical_thresh)
-            .length(tokens.level_meter_width)
-            .thickness(tokens.level_meter_height)
-            .style(MacLevelIndicatorStyle::Continuous)
+        MacCard::new()
             .theme(theme)
-            .show(ui);
+            .show_content(ui, |card_ui, _style| {
+                // Zone A: Raw ClosedMic Level
+                card_ui.label(
+                    egui::RichText::new(format!(
+                        "Zone A (Gesloten Microfoon): {:.1} LUFS",
+                        self.closed_mic_lufs
+                    ))
+                    .color(theme.secondary_label()),
+                );
+                MacLevelIndicator::new(self.closed_mic_lufs, meter_range.clone())
+                    .warning_value(tokens.lufs_warning_thresh)
+                    .critical_value(tokens.lufs_critical_thresh)
+                    .length(tokens.level_meter_width)
+                    .thickness(tokens.level_meter_height)
+                    .style(MacLevelIndicatorStyle::Continuous)
+                    .theme(theme)
+                    .show(card_ui);
 
-        ui.add_space(tokens.row_spacing);
+                card_ui.add_space(tokens.row_spacing);
 
-        // Zone B: Raw OpenMic Level
-        ui.label(
-            egui::RichText::new(format!(
-                "Zone B (Open Zaalmike): {:.1} LUFS",
-                self.open_mic_lufs
-            ))
-            .color(theme.secondary_label()),
-        );
-        MacLevelIndicator::new(self.open_mic_lufs, meter_range.clone())
-            .warning_value(tokens.lufs_warning_thresh)
-            .critical_value(tokens.lufs_critical_thresh)
-            .length(tokens.level_meter_width)
-            .thickness(tokens.level_meter_height)
-            .style(MacLevelIndicatorStyle::Continuous)
-            .theme(theme)
-            .show(ui);
+                // Zone B: Raw OpenMic Level
+                card_ui.label(
+                    egui::RichText::new(format!(
+                        "Zone B (Open Zaalmike): {:.1} LUFS",
+                        self.open_mic_lufs
+                    ))
+                    .color(theme.secondary_label()),
+                );
+                MacLevelIndicator::new(self.open_mic_lufs, meter_range.clone())
+                    .warning_value(tokens.lufs_warning_thresh)
+                    .critical_value(tokens.lufs_critical_thresh)
+                    .length(tokens.level_meter_width)
+                    .thickness(tokens.level_meter_height)
+                    .style(MacLevelIndicatorStyle::Continuous)
+                    .theme(theme)
+                    .show(card_ui);
 
-        ui.add_space(tokens.row_spacing);
+                card_ui.add_space(tokens.row_spacing);
 
-        // Restored Target Level
-        ui.label(
-            egui::RichText::new(format!(
-                "Gerestaureerd Eindresultaat: {:.1} LUFS (True Peak: {:.1} dB)",
-                self.restored_lufs, self.true_peak_db
-            ))
-            .color(theme.label()),
-        );
-        MacLevelIndicator::new(self.restored_lufs, meter_range)
-            .warning_value(tokens.lufs_warning_thresh)
-            .critical_value(tokens.lufs_critical_thresh)
-            .peak_hold(self.true_peak_db)
-            .length(tokens.level_meter_width)
-            .thickness(tokens.level_meter_height)
-            .style(MacLevelIndicatorStyle::Continuous)
-            .theme(theme)
-            .show(ui);
+                // Restored Target Level
+                card_ui.label(
+                    egui::RichText::new(format!(
+                        "Gerestaureerd Eindresultaat: {:.1} LUFS (True Peak: {:.1} dB)",
+                        self.restored_lufs, self.true_peak_db
+                    ))
+                    .color(theme.label()),
+                );
+                MacLevelIndicator::new(self.restored_lufs, meter_range)
+                    .warning_value(tokens.lufs_warning_thresh)
+                    .critical_value(tokens.lufs_critical_thresh)
+                    .peak_hold(self.true_peak_db)
+                    .length(tokens.level_meter_width)
+                    .thickness(tokens.level_meter_height)
+                    .style(MacLevelIndicatorStyle::Continuous)
+                    .theme(theme)
+                    .show(card_ui);
+            });
 
         ui.add_space(tokens.panel_padding);
 

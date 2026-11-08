@@ -1,20 +1,39 @@
 //! 3-Column macOS Studio Shell Layout and Navigation for Keryx.
 //!
 //! Normative References:
-//! - SPEC-001 `TC-KRX-018`
-//! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors)
+//! - SPEC-001 `TC-KRX-018` .. `TC-KRX-022`
+//! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, AppKit Invariants)
 
-use crate::config::SurfaceTokensConfig;
+use crate::ui::inspector_panel::{render_inspector_panel, InspectorParams};
+use crate::ui::sidebar_panel::render_sidebar_panel;
 use crate::ui::step_audio_zones::StepAudioZones;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
 use crate::ui::theme::StudioThemeTokens;
-use egui_macview::theme::MacAppearance;
+use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect, Stroke, StrokeKind};
 use egui_macview::{
-    MacCanvasFooter, MacForm, MacMenuBar, MacOutlineView, MacSegmentedControl, MacSplitOrientation,
-    MacSplitView, MacTheme, MacToastManager, NSMenu, NSUndoManager,
+    theme::{MacAppearance, MacTheme, WindowControlsStyle},
+    MacCanvasFooter, MacCommandPalette, MacMenuBar, MacScrollView, MacSegmentedControl,
+    MacSplitOrientation, MacSplitView, MacToastManager, MacToolbar, NSMenu, NSUndoManager,
 };
+
+/// Formats uppercase section headers with optical tracking without intermediate allocations.
+pub fn format_tracked_small_caps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for (wi, word) in text.split_whitespace().enumerate() {
+        if wi > 0 {
+            out.push_str("   ");
+        }
+        for (ci, ch) in word.chars().enumerate() {
+            if ci > 0 {
+                out.push('\u{2009}');
+            }
+            out.extend(ch.to_uppercase());
+        }
+    }
+    out
+}
 
 /// Active workflow step or studio view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,14 +54,18 @@ pub struct StudioShell {
     pub theme: MacTheme,
     /// Data-driven layout dimensions and metrics.
     pub tokens: StudioThemeTokens,
-    /// Surface tokens configuration for dynamic appearance synchronization.
-    pub surface_tokens: SurfaceTokensConfig,
     /// Selected index of the appearance segmented control: 0 = Aqua, 1 = Anthracite, 2 = DarkAqua.
     pub appearance_idx: usize,
+    /// Window controls style (traffic lights or caption buttons).
+    pub window_controls_style: WindowControlsStyle,
+    /// Maximized state flag for the window chrome.
+    pub is_maximized: bool,
     /// AppKit-style undo and redo manager.
     pub undo_manager: NSUndoManager<StudioTab>,
     /// System toast notifications manager.
     pub toast_manager: MacToastManager,
+    /// Command palette for quick shortcut access (Cmd+K).
+    pub palette: MacCommandPalette,
     /// Active workflow tab.
     pub active_tab: StudioTab,
     /// Current width of the left navigation pane.
@@ -61,37 +84,21 @@ pub struct StudioShell {
     pub open_menu_idx: Option<usize>,
     /// Index of highlighted menu item.
     pub highlighted_item_idx: Option<usize>,
+    /// Menus list for the menu bar.
+    pub menus: Vec<NSMenu>,
     /// Background service connectivity status.
     pub service_status: String,
     /// Canvas viewport zoom factor.
     pub zoom_factor: f32,
-    /// Whether sidebar step 1 row is expanded.
-    pub is_expanded_workflow: bool,
 }
 
 impl StudioShell {
-    /// Constructs a new `StudioShell` with specified theme and design tokens.
+    /// Constructs a new `StudioShell` with specified theme and design tokens, seeded with realistic sermon data.
     pub fn new(theme: MacTheme, tokens: StudioThemeTokens) -> Self {
         let sidebar_w = tokens.sidebar_initial_width;
         let inspector_w = tokens.inspector_initial_width;
 
-        let step1 = StepIngestCut::new(
-            "04 Inner World/My Life/Topics/Homiletiek/Preken/2026-11-01-preek-genocide-ot-cherem-gesproken-tekst.md",
-            "D:\\Video\\YTXGTFGjgu0_raw.mp4",
-            0.0,
-            0.0,
-            0.0,
-        );
-        let step2 = StepAudioZones::new(0.0, 0.0, 0.0, 0.0, 0.0);
-        let step3 = StepTextMetadata::new(
-            "",
-            "",
-            "",
-            "Over EBG Het Baken: https://www.ebghetbaken.nl",
-            Vec::new(),
-            500,
-        );
-        let step4 = StepShortsStudio::new(Vec::new());
+        let (step1, step2, step3, step4) = crate::ui::studio_seeder::seed_workflow_steps(&tokens);
 
         let appearance_idx = match theme.appearance {
             MacAppearance::Aqua => 0,
@@ -99,13 +106,17 @@ impl StudioShell {
             MacAppearance::DarkAqua => 2,
         };
 
+        let palette_items = crate::ui::studio_seeder::seed_command_palette_items();
+
         Self {
             theme,
             tokens,
-            surface_tokens: SurfaceTokensConfig::default(),
             appearance_idx,
+            window_controls_style: WindowControlsStyle::AppleTrafficLights,
+            is_maximized: false,
             undo_manager: NSUndoManager::new(),
             toast_manager: MacToastManager::new(),
+            palette: MacCommandPalette::new(palette_items),
             active_tab: StudioTab::IngestCut,
             sidebar_width: sidebar_w,
             inspector_width: inspector_w,
@@ -115,16 +126,10 @@ impl StudioShell {
             step_shorts: step4,
             open_menu_idx: None,
             highlighted_item_idx: None,
+            menus: NSMenu::default_menu_bar(),
             service_status: "Diensten: FFmpeg OK | Ollama OK | YouTube OK".to_string(),
             zoom_factor: 1.0,
-            is_expanded_workflow: true,
         }
-    }
-
-    /// Attaches custom surface tokens configuration.
-    pub fn with_surface_tokens(mut self, tokens: SurfaceTokensConfig) -> Self {
-        self.surface_tokens = tokens;
-        self
     }
 
     /// Switches the studio appearance mode dynamically and synchronizes egui visuals.
@@ -137,13 +142,6 @@ impl StudioShell {
         };
         if let Some(ctx) = ctx {
             self.theme.apply_to_egui(ctx);
-            let mode_str = match appearance {
-                MacAppearance::Aqua => "aqua",
-                MacAppearance::Anthracite => "anthracite",
-                MacAppearance::DarkAqua => "dark_aqua",
-            };
-            let palette = self.surface_tokens.palette_for_mode(mode_str);
-            crate::ui::theme::apply_appearance_to_ctx(appearance, ctx, palette);
         }
     }
 
@@ -180,226 +178,290 @@ impl StudioShell {
         }
     }
 
+    /// Handles actions triggered from the command palette or menu bar.
+    fn handle_action(&mut self, action: &str) {
+        match action {
+            "tab.1" => self.set_active_tab(StudioTab::IngestCut),
+            "tab.2" => self.set_active_tab(StudioTab::AudioZones),
+            "tab.3" => self.set_active_tab(StudioTab::TextMetadata),
+            "tab.4" => self.set_active_tab(StudioTab::ShortsStudio),
+            "theme.aqua" => self.set_appearance(MacAppearance::Aqua, None),
+            "theme.anthracite" => self.set_appearance(MacAppearance::Anthracite, None),
+            "theme.dark" => self.set_appearance(MacAppearance::DarkAqua, None),
+            "edit.undo" => self.undo(),
+            "edit.redo" => self.redo(),
+            _ => {}
+        }
+    }
+
     /// Renders the complete 3-column Studio Shell window in egui.
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        self.theme.apply_to_egui(ui.ctx());
+
         let theme = self.theme.clone();
         let tokens = self.tokens.clone();
 
-        // 1. Top macOS Menu Bar & Appearance Switcher
-        let menus = NSMenu::default_menu_bar();
-        let bar = MacMenuBar::new(
-            &menus,
-            &mut self.open_menu_idx,
-            &mut self.highlighted_item_idx,
-        )
-        .theme(&theme);
+        let full_rect = ui.available_rect_before_wrap();
+        ui.painter_at(full_rect).rect(
+            full_rect,
+            CornerRadius::ZERO,
+            theme.window_background(),
+            Stroke::new(1.0, theme.separator()),
+            StrokeKind::Inside,
+        );
+
+        let toolbar_h = theme.toolbar_metrics().height_unified.points();
+        let toolbar_rect = Rect::from_min_size(full_rect.min, vec2(full_rect.width(), toolbar_h));
 
         let mut appearance_to_switch = None;
-        ui.horizontal(|top_bar| {
-            bar.show(top_bar);
+        let mut is_max = self.is_maximized;
+        let cur_mode = self.appearance_idx;
+        let control_h = tokens.toolbar_control_height;
 
-            top_bar.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |right_bar| {
+        MacToolbar::new("Keryx Studio — Transcript-First Sermon Restoration")
+            .id("keryx_main_toolbar")
+            .theme(&theme)
+            .window_controls_style(self.window_controls_style)
+            .maximized(&mut is_max)
+            .show_in_rect(ui, toolbar_rect, |tb_ui| {
+                let right_area = tb_ui.max_rect();
+                if right_area.width() > 0.0 {
+                    let mut right_ui = tb_ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("toolbar_right_controls")
+                            .max_rect(right_area)
+                            .layout(Layout::right_to_left(Align::Center)),
+                    );
+
                     let mode_labels = ["Licht", "Antraciet", "Donker"];
-                    let mut cur_mode = self.appearance_idx;
-                    MacSegmentedControl::new(&mode_labels, cur_mode)
+                    let mut selected_idx = cur_mode;
+                    MacSegmentedControl::new(&mode_labels, selected_idx)
                         .theme(&theme)
-                        .show(right_bar, |idx| {
-                            cur_mode = idx;
+                        .height(control_h)
+                        .show(&mut right_ui, |idx| {
+                            selected_idx = idx;
                         });
-                    if cur_mode != self.appearance_idx {
-                        let new_appearance = match cur_mode {
+
+                    if selected_idx != cur_mode {
+                        appearance_to_switch = Some(match selected_idx {
                             0 => MacAppearance::Aqua,
                             1 => MacAppearance::Anthracite,
                             _ => MacAppearance::DarkAqua,
-                        };
-                        appearance_to_switch = Some(new_appearance);
+                        });
                     }
-                },
-            );
-        });
+                }
+            });
+
+        self.is_maximized = is_max;
 
         if let Some(new_app) = appearance_to_switch {
             self.set_appearance(new_app, Some(ui.ctx()));
         }
 
-        ui.add_space(tokens.row_spacing);
+        let menu_bar_h = tokens.menu_bar_height;
+        let menu_bar_rect = Rect::from_min_size(
+            pos2(full_rect.min.x, full_rect.min.y + toolbar_h),
+            vec2(full_rect.width(), menu_bar_h),
+        );
+        let mp = ui.painter_at(menu_bar_rect);
+        mp.rect_filled(menu_bar_rect, CornerRadius::ZERO, theme.window_background());
+        mp.line_segment(
+            [
+                pos2(menu_bar_rect.min.x, menu_bar_rect.max.y),
+                pos2(menu_bar_rect.max.x, menu_bar_rect.max.y),
+            ],
+            Stroke::new(1.0, theme.separator()),
+        );
 
-        // 2. 3-Column Split View: Sidebar + Workspace + Inspector
-        let mut left_w = self.sidebar_width;
-        let mut outer_split = MacSplitView::with_pos(
-            "studio_outer_split",
-            MacSplitOrientation::Horizontal,
-            &mut left_w,
+        let mut menu_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("studio_menu_bar")
+                .max_rect(menu_bar_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        menu_ui.add_space(tokens.menu_bar_spacing);
+        if let Some(action) = MacMenuBar::new(
+            &self.menus,
+            &mut self.open_menu_idx,
+            &mut self.highlighted_item_idx,
         )
+        .theme(&theme)
+        .show(&mut menu_ui)
+        {
+            self.handle_action(&action);
+        }
+
+        if ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
+                || i.consume_key(egui::Modifiers::CTRL, egui::Key::K)
+                || i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::K)
+        }) {
+            self.palette.toggle();
+        }
+        if let Some(action) = self.palette.show(ui.ctx(), &theme) {
+            self.handle_action(&action);
+        }
+
+        let work_rect = Rect::from_min_max(
+            pos2(full_rect.min.x, full_rect.min.y + toolbar_h + menu_bar_h),
+            full_rect.max,
+        );
+
+        let mut work_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("studio_work_area")
+                .max_rect(work_rect)
+                .layout(Layout::left_to_right(Align::Min)),
+        );
+
+        let mut left_split_pos = self.sidebar_width;
+        let min_center_w = tokens.min_center_width;
+        let available_body_w = work_rect.width() - left_split_pos;
+        let mut right_split_pos = (available_body_w - self.inspector_width).max(min_center_w);
+
+        let active_tab = self.active_tab;
+        let tab_name = self.tab_name(active_tab);
+        let service_status = self.service_status.clone();
+        let zoom_factor = self.zoom_factor;
+
+        let inspector_params = InspectorParams {
+            gate1_approved: self.step_audio.gate1_approved,
+            gate2_approved: self.step_text.gate2_approved,
+            gate3_approved: self.step_shorts.gate3_approved,
+            can_undo: self.undo_manager.can_undo(),
+            can_redo: self.undo_manager.can_redo(),
+        };
+
+        let step_ingest = &mut self.step_ingest;
+        let step_audio = &mut self.step_audio;
+        let step_text = &mut self.step_text;
+        let step_shorts = &mut self.step_shorts;
+
+        let mut do_undo = false;
+        let mut do_redo = false;
+        let mut tab_to_switch = None;
+
+        MacSplitView::with_pos(
+            "studio_left_split",
+            MacSplitOrientation::Horizontal,
+            &mut left_split_pos,
+        )
+        .theme(&theme)
         .min_first(tokens.sidebar_min_width)
         .max_first(tokens.sidebar_max_width)
-        .theme(&theme);
-
-        let outer_container = ui.available_rect_before_wrap();
-        let (sidebar_rect, right_rect) = outer_split.split_panes(ui);
-
-        // Render Sidebar
-        let mut tab_to_switch = None;
-        {
-            let mut sidebar_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(sidebar_rect)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            sidebar_ui.label(
-                egui::RichText::new("DIENSTEN & WORKFLOW")
-                    .strong()
-                    .color(theme.secondary_label()),
-            );
-            sidebar_ui.add_space(tokens.row_spacing);
-
-            let active_tab = self.active_tab;
-            MacOutlineView::new("studio_outline")
+        .min_second(min_center_w + tokens.inspector_min_width)
+        .show(
+            &mut work_ui,
+            |sidebar_ui| {
+                render_sidebar_panel(
+                    sidebar_ui,
+                    &theme,
+                    &tokens,
+                    active_tab,
+                    &service_status,
+                    &mut tab_to_switch,
+                );
+            },
+            |body_ui| {
+                MacSplitView::with_pos(
+                    "studio_right_split",
+                    MacSplitOrientation::Horizontal,
+                    &mut right_split_pos,
+                )
                 .theme(&theme)
-                .show(&mut sidebar_ui, |tree| {
-                    let steps = [
-                        (StudioTab::IngestCut, "1. Ingest & Knip"),
-                        (StudioTab::AudioZones, "2. Audio-Zones & Herstel"),
-                        (StudioTab::TextMetadata, "3. Tekst & YouTube"),
-                        (StudioTab::ShortsStudio, "4. Shorts Studio"),
-                    ];
+                .min_first(min_center_w)
+                .min_second(tokens.inspector_min_width)
+                .show(
+                    body_ui,
+                    |center_ui| {
+                        let avail_rect = center_ui.available_rect_before_wrap();
+                        center_ui.painter_at(avail_rect).rect_filled(
+                            avail_rect,
+                            CornerRadius::ZERO,
+                            theme.control_background(),
+                        );
 
-                    for (tab, label) in steps {
-                        let is_sel = active_tab == tab;
-                        let mut dummy_expanded = false;
-                        let resp = tree.row(label, 1, false, &mut dummy_expanded, is_sel, |row| {
-                            row.label(label);
-                        });
-                        if resp.clicked {
-                            tab_to_switch = Some(tab);
-                        }
-                    }
-                });
-        }
+                        let footer_h = tokens.canvas_footer_height;
+                        let scroll_h = avail_rect.height() - footer_h;
+                        let scroll_rect =
+                            Rect::from_min_size(avail_rect.min, vec2(avail_rect.width(), scroll_h));
+
+                        let mut step_ui = center_ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt("studio_step_canvas")
+                                .max_rect(scroll_rect)
+                                .layout(Layout::top_down(Align::Min)),
+                        );
+
+                        MacScrollView::new("studio_center_scroll")
+                            .theme(&theme)
+                            .vertical(true)
+                            .horizontal(false)
+                            .max_height(scroll_h)
+                            .max_width(avail_rect.width())
+                            .show(&mut step_ui, |scroll_ui| {
+                                scroll_ui.add_space(tokens.panel_padding);
+                                match active_tab {
+                                    StudioTab::IngestCut => {
+                                        step_ingest.show(scroll_ui, &theme, &tokens);
+                                    }
+                                    StudioTab::AudioZones => {
+                                        step_audio.show(scroll_ui, &theme, &tokens);
+                                    }
+                                    StudioTab::TextMetadata => {
+                                        step_text.show(scroll_ui, &theme, &tokens);
+                                    }
+                                    StudioTab::ShortsStudio => {
+                                        step_shorts.show(scroll_ui, &theme, &tokens);
+                                    }
+                                }
+                                scroll_ui.add_space(tokens.panel_padding);
+                            });
+
+                        let footer_rect = Rect::from_min_size(
+                            pos2(avail_rect.min.x, avail_rect.max.y - footer_h),
+                            vec2(avail_rect.width(), footer_h),
+                        );
+                        let mut footer_ui = center_ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt("studio_canvas_footer_ui")
+                                .max_rect(footer_rect)
+                                .layout(Layout::left_to_right(Align::Center)),
+                        );
+
+                        let breadcrumbs = ["Keryx Studio", tab_name];
+                        MacCanvasFooter::new(&breadcrumbs, None, zoom_factor)
+                            .theme(&theme)
+                            .show(&mut footer_ui, footer_rect.width());
+                    },
+                    |inspector_ui| {
+                        render_inspector_panel(
+                            inspector_ui,
+                            &theme,
+                            &tokens,
+                            inspector_params,
+                            &mut do_undo,
+                            &mut do_redo,
+                        );
+                    },
+                );
+            },
+        );
 
         if let Some(new_tab) = tab_to_switch {
             self.set_active_tab(new_tab);
         }
-
-        self.sidebar_width = left_w;
-
-        // Render Center Workspace + Right Inspector
-        {
-            let mut right_ui = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(right_rect)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-
-            let mut center_split = right_ui.available_width() - self.inspector_width;
-            let mut inner_split = MacSplitView::with_pos(
-                "studio_inner_split",
-                MacSplitOrientation::Horizontal,
-                &mut center_split,
-            )
-            .min_second(tokens.inspector_min_width)
-            .theme(&theme);
-
-            let inner_container = right_ui.available_rect_before_wrap();
-            let (center_rect, inspector_rect) = inner_split.split_panes(&mut right_ui);
-
-            // Center Workspace
-            {
-                let mut center_ui = right_ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(center_rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-
-                egui::ScrollArea::vertical().show(&mut center_ui, |scroll_ui| {
-                    match self.active_tab {
-                        StudioTab::IngestCut => {
-                            self.step_ingest.show(scroll_ui, &theme, &tokens);
-                        }
-                        StudioTab::AudioZones => {
-                            self.step_audio.show(scroll_ui, &theme, &tokens);
-                        }
-                        StudioTab::TextMetadata => {
-                            self.step_text.show(scroll_ui, &theme, &tokens);
-                        }
-                        StudioTab::ShortsStudio => {
-                            self.step_shorts.show(scroll_ui, &theme, &tokens);
-                        }
-                    }
-                });
-            }
-
-            // Right Inspector
-            {
-                let mut inspector_ui = right_ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(inspector_rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-
-                inspector_ui.label(
-                    egui::RichText::new("Inspector & Status")
-                        .strong()
-                        .color(theme.label()),
-                );
-                inspector_ui.add_space(tokens.row_spacing);
-
-                let gate1 = self.step_audio.gate1_approved;
-                let gate2 = self.step_text.gate2_approved;
-                let gate3 = self.step_shorts.gate3_approved;
-                let status_str = &self.service_status;
-
-                MacForm::new("inspector_form")
-                    .theme(&theme)
-                    .show(&mut inspector_ui, |form| {
-                        form.row_label("Status:", |val_ui| {
-                            val_ui.label(
-                                egui::RichText::new(status_str).color(theme.secondary_label()),
-                            );
-                        });
-                        form.row_label("Gate 1:", |val_ui| {
-                            let text = if gate1 {
-                                "Goedgekeurd"
-                            } else {
-                                "In afwachting"
-                            };
-                            val_ui.label(text);
-                        });
-                        form.row_label("Gate 2:", |val_ui| {
-                            let text = if gate2 {
-                                "Goedgekeurd"
-                            } else {
-                                "In afwachting"
-                            };
-                            val_ui.label(text);
-                        });
-                        form.row_label("Gate 3:", |val_ui| {
-                            let text = if gate3 {
-                                "Goedgekeurd"
-                            } else {
-                                "In afwachting"
-                            };
-                            val_ui.label(text);
-                        });
-                    });
-            }
-
-            right_ui.advance_cursor_after_rect(inner_container);
+        if do_undo {
+            self.undo();
+        }
+        if do_redo {
+            self.redo();
         }
 
-        ui.advance_cursor_after_rect(outer_container);
+        self.sidebar_width = left_split_pos;
+        self.inspector_width = (available_body_w - right_split_pos)
+            .clamp(tokens.inspector_min_width, tokens.inspector_max_width);
 
-        ui.add_space(tokens.row_spacing);
-
-        // 3. Bottom AppKit 24pt Canvas Footer
-        let breadcrumbs = ["Keryx Studio", self.tab_name(self.active_tab)];
-        let footer = MacCanvasFooter::new(&breadcrumbs, None, self.zoom_factor).theme(&theme);
-        let available_w = ui.available_width();
-        footer.show(ui, available_w);
-
-        // 4. Toast Overlay
         let ctx = ui.ctx().clone();
         self.toast_manager.show(&ctx, &theme);
     }

@@ -272,12 +272,10 @@ fn test_tc_krx_021_shorts_studio_and_preview_gate() {
 }
 
 /// TC-KRX-022: Three-Way Studio Appearance Mode (Aqua, Anthracite, DarkAqua):
-/// - Data-driven surface tokens loaded from `config/keryx_config.json`;
 /// - Initial appearance defaults to `MacAppearance::Anthracite`;
 /// - Dynamic switching between `Aqua`, `Anthracite`, and `DarkAqua` via segmented control;
-/// - Visuals synchronization (`panel_fill`, `window_fill`, `faint_bg_color`, `extreme_bg_color`,
-///   `control_bg`, `separator`, `text_primary`);
-/// - Invariant: Anthracite `panel_fill` is strictly darker than Aqua and slate-blue distinct from DarkAqua.
+/// - Visuals and surface colors 100% delegated to `egui_macview::MacTheme`;
+/// - Invariant: Anthracite `window_background` is strictly darker than Aqua and slate-blue distinct from DarkAqua.
 #[test]
 fn test_tc_krx_022_three_way_appearance_modes() {
     let ctx = Context::default();
@@ -290,8 +288,7 @@ fn test_tc_krx_022_three_way_appearance_modes() {
     // Initialize with default Anthracite appearance
     let theme = MacTheme::new(MacAppearance::Anthracite);
     let tokens = StudioThemeTokens::default();
-    let mut shell =
-        StudioShell::new(theme, tokens).with_surface_tokens(config.ui.surface_tokens.clone());
+    let mut shell = StudioShell::new(theme, tokens);
 
     assert_eq!(shell.appearance_idx, 1);
     assert_eq!(shell.theme.appearance, MacAppearance::Anthracite);
@@ -305,50 +302,51 @@ fn test_tc_krx_022_three_way_appearance_modes() {
     shell.set_appearance(MacAppearance::Aqua, Some(&ctx));
     assert_eq!(shell.appearance_idx, 0);
     assert_eq!(shell.theme.appearance, MacAppearance::Aqua);
-    let mut aqua_panel = egui::Color32::TRANSPARENT;
     run_ui_pass(&ctx, |ui| {
         shell.show(ui);
-        aqua_panel = ui.visuals().panel_fill;
     });
 
     // 2. Switch to Anthracite (Studio Intermediate)
     shell.set_appearance(MacAppearance::Anthracite, Some(&ctx));
     assert_eq!(shell.appearance_idx, 1);
     assert_eq!(shell.theme.appearance, MacAppearance::Anthracite);
-    let mut anthracite_panel = egui::Color32::TRANSPARENT;
     run_ui_pass(&ctx, |ui| {
         shell.show(ui);
-        anthracite_panel = ui.visuals().panel_fill;
     });
 
     // 3. Switch to DarkAqua (Dark)
     shell.set_appearance(MacAppearance::DarkAqua, Some(&ctx));
     assert_eq!(shell.appearance_idx, 2);
     assert_eq!(shell.theme.appearance, MacAppearance::DarkAqua);
-    let mut dark_panel = egui::Color32::TRANSPARENT;
     run_ui_pass(&ctx, |ui| {
         shell.show(ui);
-        dark_panel = ui.visuals().panel_fill;
     });
 
-    // Invariant: Anthracite panel_fill must be intermediate
-    // Darker than Aqua: r, g, b < aqua r, g, b
+    // Invariant: Verify Anthracite surface colors via MacTheme
+    let aqua_theme = MacTheme::new(MacAppearance::Aqua);
+    let anthracite_theme = MacTheme::new(MacAppearance::Anthracite);
+    let dark_theme = MacTheme::new(MacAppearance::DarkAqua);
+
+    let aqua_bg = aqua_theme.window_background();
+    let anthracite_bg = anthracite_theme.window_background();
+    let dark_bg = dark_theme.window_background();
+
     assert!(
-        anthracite_panel.r() < aqua_panel.r(),
+        anthracite_bg.r() < aqua_bg.r(),
         "Anthracite must be darker than Aqua"
     );
     assert!(
-        anthracite_panel.g() < aqua_panel.g(),
+        anthracite_bg.g() < aqua_bg.g(),
         "Anthracite must be darker than Aqua"
     );
     assert!(
-        anthracite_panel.b() < aqua_panel.b(),
+        anthracite_bg.b() < aqua_bg.b(),
         "Anthracite must be darker than Aqua"
     );
 
     // Anthracite blue channel (62) gives it the cool studio slate hue, strictly distinct from dark aqua (50)
     assert!(
-        anthracite_panel.b() > dark_panel.b(),
+        anthracite_bg.b() > dark_bg.b(),
         "Anthracite slate blue must exceed DarkAqua neutral gray"
     );
 }
