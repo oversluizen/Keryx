@@ -32,3 +32,7 @@ tempfile = "3.14"
 [[test]]
 name = "architecture_guard_tests"
 path = "tests/architecture_guard_tests.rs"
+
+[[test]]
+name = "keryx_core_invariants_tests"
+path = "tests/keryx_core_invariants_tests.rs"
