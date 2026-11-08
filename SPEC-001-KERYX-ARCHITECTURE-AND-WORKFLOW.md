@@ -129,6 +129,7 @@ D:\Programmeren\Keryx\
 │   │   └── youtube_client.rs       // OAuth2 (readonly + upload + force-ssl) & videos.insert/update
 │   └── ui/
 │       ├── mod.rs
+│       ├── theme.rs                // Tokens, afmetingen & 3-way appearance visuals sync
 │       ├── studio_shell.rs         // egui-macview 3-koloms SplitView (Sidebar, Canvas, Inspector)
 │       ├── step_ingest_cut.rs      // Stap 1 & Gate 1 (MacTrimScrubber, golfvorm, start/eind)
 │       ├── step_audio_zones.rs     // Stap 2 & 3 (MacLevelIndicator, Zone A/B, A/B preview)
@@ -141,7 +142,7 @@ D:\Programmeren\Keryx\
 
 ---
 
-## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-021`)
+## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-022`)
 
 Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `tests/keryx_core_invariants_tests.rs`, `tests/keryx_services_tests.rs` en `tests/keryx_ui_studio_tests.rs` (`rstest`, `proptest`, `mockall`).
 
@@ -168,3 +169,4 @@ Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `te
 | **`TC-KRX-019`** | Step 1 & 2 Ingest, Cut & Audio-Zones | `StepIngestCut` & `StepAudioZones` tonen `MacPathControl` voor preekscript en videobestand; `MacTrimScrubber` met gemarkeerde `MacTimelineZone`s (`ClosedMic` 0..351s, `OpenMic` 351..3849s), versleepbare in/out handles en playhead; `MacLevelIndicator` voor LUFS monitoring (-44.0 raw vs -13.0 restored) en True Peak; `MacProgressIndicator` (`Bar` & `Spinning`); Gate 1 Approval Button (`MacButtonCell`). |
 | **`TC-KRX-020`** | Step 3 Text & YouTube Metadata | `StepTextMetadata` bevat `MacSegmentedControl` voor omschakeling tussen Uitgeschreven Preek (.md) en YouTube Metadata; `MacTableView` voor Hoofdstukken en Q&A vraag/antwoord-paren; `MacTokenField` voor YouTube tags met budget teller (`<= 500` tekens); vergrendelde kerk-footer uit `ChurchProfile` (`www.ebghetbaken.nl`, `evangelische baptistengemeente`); Gate 2 Approval Button (`MacButtonCell`) en 'Werk YouTube-beschrijving bij' knop. |
 | **`TC-KRX-021`** | Step 4 Shorts Studio & Headless UI Render Tests | `StepShortsStudio` toont 9:16 Preview weergave (`MacThumbnailCell` / `MacCard`) voor geselecteerde shorts (*"Bij geen van beide!"* en *"Aan de andere kant van het graf"*); `MacTableView` voor woord-getimede `.srt` ondertitelregels; `MacSegmentedControl` + `MacTokenField` voor YouTube Shorts en Instagram Reels captions/hashtags; Gate 3 Approval Button (`MacButtonCell`, alleen actief indien preview-pad aanwezig). |
+| **`TC-KRX-022`** | Three-Way Studio Appearance Mode (`Aqua`, `Anthracite`, `DarkAqua`) | `StudioShell` ondersteunt drie weergavemodi (`Licht (Aqua)`, `Antraciet (Anthracite)` als standaard rustige studio-tussenmodus, en `Donker (DarkAqua)`). Oppervlaktetokens (`panel_fill`, `window_fill`, `faint_bg_color`, `extreme_bg_color`, `control_bg`, `separator`, `text_primary`) worden datagedreven geladen uit `keryx_config.json` onder `ui.surface_tokens`. De topbalk bevat een `MacSegmentedControl` voor live omschakeling tussen de drie thema's. Invariant: `panel_fill` van `Anthracite` is strikt donkerder dan `Aqua` en strikt lichter dan `DarkAqua`. |
