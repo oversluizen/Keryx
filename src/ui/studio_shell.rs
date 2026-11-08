@@ -95,6 +95,7 @@ pub struct StudioShell {
 impl StudioShell {
     /// Constructs a new `StudioShell` with specified theme and design tokens, seeded with realistic sermon data.
     pub fn new(theme: MacTheme, tokens: StudioThemeTokens) -> Self {
+        let theme = theme.with_window_controls_style(WindowControlsStyle::NativeHost);
         let sidebar_w = tokens.sidebar_initial_width;
         let inspector_w = tokens.inspector_initial_width;
 
@@ -112,7 +113,7 @@ impl StudioShell {
             theme,
             tokens,
             appearance_idx,
-            window_controls_style: WindowControlsStyle::AppleTrafficLights,
+            window_controls_style: WindowControlsStyle::NativeHost,
             is_maximized: false,
             undo_manager: NSUndoManager::new(),
             toast_manager: MacToastManager::new(),
@@ -134,7 +135,8 @@ impl StudioShell {
 
     /// Switches the studio appearance mode dynamically and synchronizes egui visuals.
     pub fn set_appearance(&mut self, appearance: MacAppearance, ctx: Option<&egui::Context>) {
-        self.theme = MacTheme::new(appearance);
+        self.theme =
+            MacTheme::new(appearance).with_window_controls_style(self.window_controls_style);
         self.appearance_idx = match appearance {
             MacAppearance::Aqua => 0,
             MacAppearance::Anthracite => 1,
@@ -196,6 +198,7 @@ impl StudioShell {
 
     /// Renders the complete 3-column Studio Shell window in egui.
     pub fn show(&mut self, ui: &mut egui::Ui) {
+        self.theme.window_controls_style = self.window_controls_style;
         self.theme.apply_to_egui(ui.ctx());
 
         let theme = self.theme.clone();
@@ -210,7 +213,7 @@ impl StudioShell {
             StrokeKind::Inside,
         );
 
-        let toolbar_h = theme.toolbar_metrics().height_unified.points();
+        let toolbar_h = theme.toolbar_metrics().height_compact.points();
         let toolbar_rect = Rect::from_min_size(full_rect.min, vec2(full_rect.width(), toolbar_h));
 
         let mut appearance_to_switch = None;
@@ -218,8 +221,9 @@ impl StudioShell {
         let cur_mode = self.appearance_idx;
         let control_h = tokens.toolbar_control_height;
 
-        MacToolbar::new("Keryx Studio — Transcript-First Sermon Restoration")
+        MacToolbar::new("")
             .id("keryx_main_toolbar")
+            .compact(true)
             .theme(&theme)
             .window_controls_style(self.window_controls_style)
             .maximized(&mut is_max)

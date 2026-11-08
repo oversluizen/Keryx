@@ -23,7 +23,10 @@ pub use studio_seeder::seed_workflow_steps;
 pub use studio_shell::{format_tracked_small_caps, StudioShell, StudioTab};
 pub use theme::StudioThemeTokens;
 
-use egui_macview::{theme::MacAppearance, MacTheme};
+use egui_macview::{
+    theme::{MacAppearance, WindowControlsStyle},
+    MacTheme,
+};
 
 /// Top-level eframe application wrapper running the Keryx Studio desktop experience.
 pub struct StudioApp {
@@ -34,7 +37,8 @@ pub struct StudioApp {
 impl StudioApp {
     /// Constructs a new `StudioApp` during eframe window initialization.
     pub fn new(appearance: MacAppearance) -> Self {
-        let theme = MacTheme::new(appearance);
+        let theme =
+            MacTheme::new(appearance).with_window_controls_style(WindowControlsStyle::NativeHost);
         let tokens = StudioThemeTokens::default();
         let shell = StudioShell::new(theme, tokens);
         Self { shell }

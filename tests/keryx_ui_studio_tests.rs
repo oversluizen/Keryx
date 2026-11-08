@@ -10,10 +10,13 @@
 //! - GL-1015: De Verankeringswet & Software Engineering Standards.
 
 use egui::{Context, RawInput};
-use egui_macview::{theme::MacAppearance, MacTheme};
+use egui_macview::{
+    theme::{MacAppearance, WindowControlsStyle},
+    MacTheme,
+};
 use keryx::ui::{
-    StepAudioZones, StepIngestCut, StepShortsStudio, StepTextMetadata, StudioShell, StudioTab,
-    StudioThemeTokens,
+    StepAudioZones, StepIngestCut, StepShortsStudio, StepTextMetadata, StudioApp, StudioShell,
+    StudioTab, StudioThemeTokens,
 };
 
 fn run_ui_pass(ctx: &Context, mut f: impl FnMut(&mut egui::Ui)) {
@@ -24,6 +27,7 @@ fn run_ui_pass(ctx: &Context, mut f: impl FnMut(&mut egui::Ui)) {
 }
 
 /// TC-KRX-018: 3-column macOS Studio Shell layout, OutlineView navigation,
+/// NativeHost window controls style (no duplicate title bar or traffic lights),
 /// MenuBar, CanvasFooter (24pt budget), UndoManager and Toast notifications.
 #[test]
 fn test_tc_krx_018_studio_shell_navigation_and_decorations() {
@@ -32,6 +36,28 @@ fn test_tc_krx_018_studio_shell_navigation_and_decorations() {
     let tokens = StudioThemeTokens::default();
 
     let mut shell = StudioShell::new(theme, tokens);
+
+    // NativeHost window controls style invariant: outer OS frame owns titlebar and window controls
+    assert_eq!(
+        shell.window_controls_style,
+        WindowControlsStyle::NativeHost,
+        "StudioShell must default to WindowControlsStyle::NativeHost on Windows"
+    );
+    assert_eq!(
+        shell.theme.window_controls_style(),
+        WindowControlsStyle::NativeHost,
+        "StudioShell theme must synchronize WindowControlsStyle::NativeHost"
+    );
+
+    let app = StudioApp::new(MacAppearance::Anthracite);
+    assert_eq!(
+        app.shell.window_controls_style,
+        WindowControlsStyle::NativeHost
+    );
+    assert_eq!(
+        app.shell.theme.window_controls_style(),
+        WindowControlsStyle::NativeHost
+    );
 
     // Initial state: active tab is IngestCut
     assert_eq!(shell.active_tab, StudioTab::IngestCut);
@@ -58,14 +84,63 @@ fn test_tc_krx_018_studio_shell_navigation_and_decorations() {
     assert!(shell.toast_manager.active_count() >= 1);
 
     // Headless UI render verification
-    run_ui_pass(&ctx, |ui| {
+    let mut full_out = ctx.run_ui(RawInput::default(), |ui| {
         shell.show(ui);
     });
+    full_out.textures_delta.clear();
+
+    // Verify no duplicate window title or traffic lights are painted in the toolbar region
+    let toolbar_h = shell.theme.toolbar_metrics().height_compact.points();
+    let (tl_close_fill, _) = shell.theme.traffic_light_close();
+    for clipped in &full_out.shapes {
+        match &clipped.shape {
+            egui::epaint::Shape::Text(text_shape) if text_shape.pos.y <= toolbar_h => {
+                let rendered_text = text_shape.galley.text();
+                assert!(
+                    !rendered_text.contains("Keryx Studio"),
+                    "Toolbar must not render a duplicate window title (`{rendered_text}`)"
+                );
+            }
+            egui::epaint::Shape::Circle(circle_shape) if circle_shape.center.y <= toolbar_h => {
+                assert_ne!(
+                    circle_shape.fill, tl_close_fill,
+                    "Toolbar must not render duplicate traffic light close button under NativeHost"
+                );
+            }
+            _ => {}
+        }
+    }
 
     assert_eq!(
         shell.canvas_footer_height(),
         24.0,
         "Canvas footer must adhere strictly to 24pt AppKit budget"
+    );
+
+    // Verify direct mutation of `window_controls_style` synchronizes into `shell.theme` and `egui::Context` on `show()`
+    shell.window_controls_style = WindowControlsStyle::WindowsCaptionButtons;
+    run_ui_pass(&ctx, |ui| {
+        shell.show(ui);
+    });
+    assert_eq!(
+        shell.theme.window_controls_style(),
+        WindowControlsStyle::WindowsCaptionButtons
+    );
+    assert_eq!(
+        MacTheme::from_ctx(&ctx).window_controls_style(),
+        WindowControlsStyle::WindowsCaptionButtons
+    );
+    shell.window_controls_style = WindowControlsStyle::NativeHost;
+    run_ui_pass(&ctx, |ui| {
+        shell.show(ui);
+    });
+    assert_eq!(
+        shell.theme.window_controls_style(),
+        WindowControlsStyle::NativeHost
+    );
+    assert_eq!(
+        MacTheme::from_ctx(&ctx).window_controls_style(),
+        WindowControlsStyle::NativeHost
     );
 }
 
@@ -302,6 +377,10 @@ fn test_tc_krx_022_three_way_appearance_modes() {
     shell.set_appearance(MacAppearance::Aqua, Some(&ctx));
     assert_eq!(shell.appearance_idx, 0);
     assert_eq!(shell.theme.appearance, MacAppearance::Aqua);
+    assert_eq!(
+        shell.theme.window_controls_style(),
+        WindowControlsStyle::NativeHost
+    );
     run_ui_pass(&ctx, |ui| {
         shell.show(ui);
     });
@@ -310,6 +389,10 @@ fn test_tc_krx_022_three_way_appearance_modes() {
     shell.set_appearance(MacAppearance::Anthracite, Some(&ctx));
     assert_eq!(shell.appearance_idx, 1);
     assert_eq!(shell.theme.appearance, MacAppearance::Anthracite);
+    assert_eq!(
+        shell.theme.window_controls_style(),
+        WindowControlsStyle::NativeHost
+    );
     run_ui_pass(&ctx, |ui| {
         shell.show(ui);
     });
@@ -318,6 +401,10 @@ fn test_tc_krx_022_three_way_appearance_modes() {
     shell.set_appearance(MacAppearance::DarkAqua, Some(&ctx));
     assert_eq!(shell.appearance_idx, 2);
     assert_eq!(shell.theme.appearance, MacAppearance::DarkAqua);
+    assert_eq!(
+        shell.theme.window_controls_style(),
+        WindowControlsStyle::NativeHost
+    );
     run_ui_pass(&ctx, |ui| {
         shell.show(ui);
     });
