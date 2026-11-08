@@ -5,7 +5,8 @@ pub mod church_profile;
 
 pub use app_config::{
     AudioRestorationConfig, ClosedMicPresetConfig, KeryxConfig, LlmOllamaConfig,
-    OpenMicPresetConfig, PathsConfig, ShortsConstraintsConfig, WhisperConfig, YouTubeOAuthConfig,
+    OpenMicPresetConfig, PathsConfig, ShortsConstraintsConfig, TimeScales, WhisperConfig,
+    YouTubeOAuthConfig,
 };
 pub use church_profile::{
     ChurchProfile, CropRect, LogoZone, ShortsStackLayout, SourceVideoGeometry, SubtitleZone,

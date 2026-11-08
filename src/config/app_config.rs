@@ -208,6 +208,26 @@ impl KeryxConfig {
     }
 }
 
+/// Time unit conversions provider eliminating magic numbers in pipeline services.
+pub struct TimeScales;
+
+impl TimeScales {
+    /// Number of seconds in a minute.
+    pub fn seconds_per_minute() -> u64 {
+        60
+    }
+
+    /// Number of minutes in an hour.
+    pub fn minutes_per_hour() -> u64 {
+        60
+    }
+
+    /// Number of milliseconds in a second.
+    pub fn millis_per_second() -> u64 {
+        1000
+    }
+}
+
 impl YouTubeOAuthConfig {
     /// Verifies that all three required YouTube scopes are configured.
     pub fn validate_scopes(&self) -> Result<(), KeryxError> {
