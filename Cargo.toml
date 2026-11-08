@@ -36,3 +36,7 @@ path = "tests/architecture_guard_tests.rs"
 [[test]]
 name = "keryx_core_invariants_tests"
 path = "tests/keryx_core_invariants_tests.rs"
+
+[[test]]
+name = "keryx_services_tests"
+path = "tests/keryx_services_tests.rs"
