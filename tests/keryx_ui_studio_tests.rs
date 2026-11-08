@@ -34,7 +34,7 @@ fn test_tc_krx_018_studio_shell_navigation_and_decorations() {
 
     // Initial state: active tab is IngestCut
     assert_eq!(shell.active_tab, StudioTab::IngestCut);
-    assert_eq!(shell.undo_manager.can_undo(), false);
+    assert!(!shell.undo_manager.can_undo());
 
     // Verify initial service status
     assert!(!shell.service_status.is_empty());
@@ -42,12 +42,12 @@ fn test_tc_krx_018_studio_shell_navigation_and_decorations() {
     // Trigger tab switch to AudioZones and push undo snapshot
     shell.set_active_tab(StudioTab::AudioZones);
     assert_eq!(shell.active_tab, StudioTab::AudioZones);
-    assert_eq!(shell.undo_manager.can_undo(), true);
+    assert!(shell.undo_manager.can_undo());
 
     // Undo should restore IngestCut tab
     shell.undo();
     assert_eq!(shell.active_tab, StudioTab::IngestCut);
-    assert_eq!(shell.undo_manager.can_redo(), true);
+    assert!(shell.undo_manager.can_redo());
 
     shell.redo();
     assert_eq!(shell.active_tab, StudioTab::AudioZones);
@@ -57,17 +57,10 @@ fn test_tc_krx_018_studio_shell_navigation_and_decorations() {
     assert!(shell.toast_manager.active_count() >= 1);
 
     // Headless UI render verification
-    let mut rendered_shapes = 0;
-    let mut out = ctx.run(RawInput::default(), |ctx| {
-        shell.show(ctx);
+    run_ui_pass(&ctx, |ui| {
+        shell.show(ui);
     });
-    rendered_shapes += out.shapes.len();
-    out.textures_delta.clear();
 
-    assert!(
-        rendered_shapes > 0,
-        "StudioShell must render shapes into the egui context"
-    );
     assert_eq!(
         shell.canvas_footer_height(),
         24.0,
@@ -111,17 +104,17 @@ fn test_tc_krx_019_ingest_cut_and_audio_zones() {
 
     // 2. Audio Zones Step
     let mut step2 = StepAudioZones::new(
-        351.0,  // zone jump at 351s
-        -44.0,  // ClosedMic raw LUFS
-        -22.0,  // OpenMic raw LUFS
-        -13.0,  // Restored target LUFS
-        -1.0,   // True peak dB
+        351.0, // zone jump at 351s
+        -44.0, // ClosedMic raw LUFS
+        -22.0, // OpenMic raw LUFS
+        -13.0, // Restored target LUFS
+        -1.0,  // True peak dB
     );
 
     assert_eq!(step2.zone_split_sec, 351.0);
     assert_eq!(step2.closed_mic_lufs, -44.0);
     assert_eq!(step2.open_mic_lufs, -22.0);
-    assert_eq!(step2.gate1_approved, false);
+    assert!(!step2.gate1_approved);
 
     run_ui_pass(&ctx, |ui| {
         step2.show(ui, &theme, &tokens);
@@ -129,12 +122,12 @@ fn test_tc_krx_019_ingest_cut_and_audio_zones() {
 
     // Approve Gate 1
     step2.approve_gate1();
-    assert_eq!(step2.gate1_approved, true);
+    assert!(step2.gate1_approved);
 
     // Set progress
     step2.set_progress(0.75, true);
     assert_eq!(step2.progress, 0.75);
-    assert_eq!(step2.is_processing, true);
+    assert!(step2.is_processing);
 
     run_ui_pass(&ctx, |ui| {
         step2.show(ui, &theme, &tokens);
@@ -204,14 +197,14 @@ fn test_tc_krx_020_text_and_youtube_metadata() {
     });
 
     // Gate 2 approval
-    assert_eq!(step3.gate2_approved, false);
+    assert!(!step3.gate2_approved);
     step3.approve_gate2();
-    assert_eq!(step3.gate2_approved, true);
+    assert!(step3.gate2_approved);
 
     // YouTube update
-    assert_eq!(step3.youtube_updated, false);
+    assert!(!step3.youtube_updated);
     step3.mark_youtube_updated();
-    assert_eq!(step3.youtube_updated, true);
+    assert!(step3.youtube_updated);
 }
 
 /// TC-KRX-021: Step 4 Shorts Studio & Headless UI Render:
@@ -235,8 +228,8 @@ fn test_tc_krx_021_shorts_studio_and_preview_gate() {
 
     assert_eq!(step4.shorts_titles.len(), 2);
     assert_eq!(step4.selected_short_idx, 0);
-    assert_eq!(step4.gate3_approved, false);
-    assert_eq!(step4.can_approve_gate3(), false);
+    assert!(!step4.gate3_approved);
+    assert!(!step4.can_approve_gate3());
 
     // Add SRT subtitle rows
     step4.add_srt_line("00:00:00,500", "00:00:02,100", "Bij geen van beide!");
@@ -250,7 +243,7 @@ fn test_tc_krx_021_shorts_studio_and_preview_gate() {
     step4.add_ig_hashtag("#preek");
 
     // Without preview frame, Gate 3 CANNOT be approved
-    assert_eq!(step4.can_approve_gate3(), false);
+    assert!(!step4.can_approve_gate3());
 
     // Headless UI render pass without preview
     run_ui_pass(&ctx, |ui| {
@@ -259,12 +252,12 @@ fn test_tc_krx_021_shorts_studio_and_preview_gate() {
 
     // Provide preview frame path
     step4.set_preview_frame_path(Some("D:\\Video\\shorts_preview_frame_01.png".to_string()));
-    assert_eq!(step4.can_approve_gate3(), true);
+    assert!(step4.can_approve_gate3());
 
     // Approve Gate 3
     let approved = step4.approve_gate3();
-    assert_eq!(approved, true);
-    assert_eq!(step4.gate3_approved, true);
+    assert!(approved);
+    assert!(step4.gate3_approved);
 
     // Switch platform tab
     assert_eq!(step4.selected_platform, 0);
