@@ -4,14 +4,16 @@
 //! - SPEC-001 `TC-KRX-018`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors)
 
+use crate::config::SurfaceTokensConfig;
 use crate::ui::step_audio_zones::StepAudioZones;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
 use crate::ui::theme::StudioThemeTokens;
+use egui_macview::theme::MacAppearance;
 use egui_macview::{
-    MacCanvasFooter, MacForm, MacMenuBar, MacOutlineView, MacSplitOrientation, MacSplitView,
-    MacTheme, MacToastManager, NSMenu, NSUndoManager,
+    MacCanvasFooter, MacForm, MacMenuBar, MacOutlineView, MacSegmentedControl, MacSplitOrientation,
+    MacSplitView, MacTheme, MacToastManager, NSMenu, NSUndoManager,
 };
 
 /// Active workflow step or studio view.
@@ -29,10 +31,14 @@ pub enum StudioTab {
 
 /// The top-level macOS 3-column Studio Shell.
 pub struct StudioShell {
-    /// Active design system theme (Aqua or DarkAqua).
+    /// Active design system theme (Aqua, Anthracite, or DarkAqua).
     pub theme: MacTheme,
     /// Data-driven layout dimensions and metrics.
     pub tokens: StudioThemeTokens,
+    /// Surface tokens configuration for dynamic appearance synchronization.
+    pub surface_tokens: SurfaceTokensConfig,
+    /// Selected index of the appearance segmented control: 0 = Aqua, 1 = Anthracite, 2 = DarkAqua.
+    pub appearance_idx: usize,
     /// AppKit-style undo and redo manager.
     pub undo_manager: NSUndoManager<StudioTab>,
     /// System toast notifications manager.
@@ -87,9 +93,17 @@ impl StudioShell {
         );
         let step4 = StepShortsStudio::new(Vec::new());
 
+        let appearance_idx = match theme.appearance {
+            MacAppearance::Aqua => 0,
+            MacAppearance::Anthracite => 1,
+            MacAppearance::DarkAqua => 2,
+        };
+
         Self {
             theme,
             tokens,
+            surface_tokens: SurfaceTokensConfig::default(),
+            appearance_idx,
             undo_manager: NSUndoManager::new(),
             toast_manager: MacToastManager::new(),
             active_tab: StudioTab::IngestCut,
@@ -104,6 +118,32 @@ impl StudioShell {
             service_status: "Diensten: FFmpeg OK | Ollama OK | YouTube OK".to_string(),
             zoom_factor: 1.0,
             is_expanded_workflow: true,
+        }
+    }
+
+    /// Attaches custom surface tokens configuration.
+    pub fn with_surface_tokens(mut self, tokens: SurfaceTokensConfig) -> Self {
+        self.surface_tokens = tokens;
+        self
+    }
+
+    /// Switches the studio appearance mode dynamically and synchronizes egui visuals.
+    pub fn set_appearance(&mut self, appearance: MacAppearance, ctx: Option<&egui::Context>) {
+        self.theme = MacTheme::new(appearance);
+        self.appearance_idx = match appearance {
+            MacAppearance::Aqua => 0,
+            MacAppearance::Anthracite => 1,
+            MacAppearance::DarkAqua => 2,
+        };
+        if let Some(ctx) = ctx {
+            self.theme.apply_to_egui(ctx);
+            let mode_str = match appearance {
+                MacAppearance::Aqua => "aqua",
+                MacAppearance::Anthracite => "anthracite",
+                MacAppearance::DarkAqua => "dark_aqua",
+            };
+            let palette = self.surface_tokens.palette_for_mode(mode_str);
+            crate::ui::theme::apply_appearance_to_ctx(appearance, ctx, palette);
         }
     }
 
@@ -145,7 +185,7 @@ impl StudioShell {
         let theme = self.theme.clone();
         let tokens = self.tokens.clone();
 
-        // 1. Top macOS Menu Bar
+        // 1. Top macOS Menu Bar & Appearance Switcher
         let menus = NSMenu::default_menu_bar();
         let bar = MacMenuBar::new(
             &menus,
@@ -153,7 +193,36 @@ impl StudioShell {
             &mut self.highlighted_item_idx,
         )
         .theme(&theme);
-        bar.show(ui);
+
+        let mut appearance_to_switch = None;
+        ui.horizontal(|top_bar| {
+            bar.show(top_bar);
+
+            top_bar.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                |right_bar| {
+                    let mode_labels = ["Licht", "Antraciet", "Donker"];
+                    let mut cur_mode = self.appearance_idx;
+                    MacSegmentedControl::new(&mode_labels, cur_mode)
+                        .theme(&theme)
+                        .show(right_bar, |idx| {
+                            cur_mode = idx;
+                        });
+                    if cur_mode != self.appearance_idx {
+                        let new_appearance = match cur_mode {
+                            0 => MacAppearance::Aqua,
+                            1 => MacAppearance::Anthracite,
+                            _ => MacAppearance::DarkAqua,
+                        };
+                        appearance_to_switch = Some(new_appearance);
+                    }
+                },
+            );
+        });
+
+        if let Some(new_app) = appearance_to_switch {
+            self.set_appearance(new_app, Some(ui.ctx()));
+        }
 
         ui.add_space(tokens.row_spacing);
 

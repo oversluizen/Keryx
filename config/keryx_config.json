@@ -66,5 +66,37 @@
       "https://www.googleapis.com/auth/youtube.force-ssl"
     ],
     "max_tags_total_chars": 500
+  },
+  "ui": {
+    "default_appearance": "anthracite",
+    "surface_tokens": {
+      "aqua": {
+        "panel_fill": [236, 236, 236, 255],
+        "window_fill": [236, 236, 236, 255],
+        "faint_bg_color": [244, 245, 245, 255],
+        "extreme_bg_color": [255, 255, 255, 255],
+        "control_bg": [255, 255, 255, 255],
+        "separator": [213, 213, 213, 255],
+        "text_primary": [38, 38, 38, 255]
+      },
+      "anthracite": {
+        "panel_fill": [50, 54, 62, 255],
+        "window_fill": [50, 54, 62, 255],
+        "faint_bg_color": [43, 46, 53, 255],
+        "extreme_bg_color": [34, 37, 43, 255],
+        "control_bg": [60, 64, 73, 255],
+        "separator": [72, 77, 87, 255],
+        "text_primary": [236, 238, 242, 255]
+      },
+      "dark_aqua": {
+        "panel_fill": [50, 50, 50, 255],
+        "window_fill": [50, 50, 50, 255],
+        "faint_bg_color": [30, 30, 30, 255],
+        "extreme_bg_color": [20, 20, 20, 255],
+        "control_bg": [30, 30, 30, 255],
+        "separator": [71, 71, 71, 255],
+        "text_primary": [220, 220, 220, 255]
+      }
+    }
   }
 }

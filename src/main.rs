@@ -2,7 +2,7 @@
 //! Keryx Desktop Studio binary entrypoint.
 //!
 //! Normative References:
-//! - SPEC-001 `TC-KRX-018` .. `TC-KRX-021`
+//! - SPEC-001 `TC-KRX-018` .. `TC-KRX-022`
 //! - GL-1015 (Windows GUI Subsystem Invariant, Zero Magic Numbers)
 
 use egui_macview::setup_symbols_font;
@@ -27,7 +27,7 @@ fn main() -> eframe::Result<()> {
             let mut fonts = egui::FontDefinitions::default();
             setup_symbols_font(&mut fonts);
             cc.egui_ctx.set_fonts(fonts);
-            Ok(Box::new(StudioApp::new(MacAppearance::DarkAqua)))
+            Ok(Box::new(StudioApp::new(MacAppearance::Anthracite)))
         }),
     )
 }

@@ -30,9 +30,12 @@ impl StudioApp {
     pub fn new(appearance: MacAppearance) -> Self {
         let theme = MacTheme::new(appearance);
         let tokens = StudioThemeTokens::default();
-        Self {
-            shell: StudioShell::new(theme, tokens),
+        let mut shell = StudioShell::new(theme, tokens);
+        let config_path = std::path::Path::new("config/keryx_config.json");
+        if let Ok(config) = crate::config::KeryxConfig::load_from_path(config_path) {
+            shell = shell.with_surface_tokens(config.ui.surface_tokens);
         }
+        Self { shell }
     }
 }
 

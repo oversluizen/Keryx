@@ -4,6 +4,10 @@
 //! All layout dimensions, meter ranges, paddings and bounds resolve
 //! through this token structure.
 
+use crate::config::SurfacePaletteConfig;
+use egui::{Color32, Context, Visuals};
+use egui_macview::theme::MacAppearance;
+
 /// Geometric layout metrics, dimensions and meter thresholds for Keryx Studio.
 #[derive(Debug, Clone)]
 pub struct StudioThemeTokens {
@@ -83,4 +87,61 @@ impl Default for StudioThemeTokens {
             window_initial_height: 840.0,
         }
     }
+}
+
+/// Synchronizes `egui::Context` visuals with the configured surface palette for the given appearance mode.
+pub fn apply_appearance_to_ctx(
+    appearance: MacAppearance,
+    ctx: &Context,
+    palette: &SurfacePaletteConfig,
+) {
+    let mut visuals = match appearance {
+        MacAppearance::Aqua => Visuals::light(),
+        MacAppearance::Anthracite | MacAppearance::DarkAqua => Visuals::dark(),
+    };
+
+    visuals.panel_fill = Color32::from_rgba_premultiplied(
+        palette.panel_fill[0],
+        palette.panel_fill[1],
+        palette.panel_fill[2],
+        palette.panel_fill[3],
+    );
+    visuals.window_fill = Color32::from_rgba_premultiplied(
+        palette.window_fill[0],
+        palette.window_fill[1],
+        palette.window_fill[2],
+        palette.window_fill[3],
+    );
+    visuals.faint_bg_color = Color32::from_rgba_premultiplied(
+        palette.faint_bg_color[0],
+        palette.faint_bg_color[1],
+        palette.faint_bg_color[2],
+        palette.faint_bg_color[3],
+    );
+    visuals.extreme_bg_color = Color32::from_rgba_premultiplied(
+        palette.extreme_bg_color[0],
+        palette.extreme_bg_color[1],
+        palette.extreme_bg_color[2],
+        palette.extreme_bg_color[3],
+    );
+    visuals.widgets.noninteractive.bg_fill = Color32::from_rgba_premultiplied(
+        palette.control_bg[0],
+        palette.control_bg[1],
+        palette.control_bg[2],
+        palette.control_bg[3],
+    );
+    visuals.widgets.noninteractive.bg_stroke.color = Color32::from_rgba_premultiplied(
+        palette.separator[0],
+        palette.separator[1],
+        palette.separator[2],
+        palette.separator[3],
+    );
+    visuals.override_text_color = Some(Color32::from_rgba_premultiplied(
+        palette.text_primary[0],
+        palette.text_primary[1],
+        palette.text_primary[2],
+        palette.text_primary[3],
+    ));
+
+    ctx.set_visuals(visuals);
 }

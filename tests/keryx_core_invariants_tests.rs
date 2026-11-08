@@ -50,6 +50,7 @@ fn test_tc_krx_001_config_and_profile_loader_success() {
     assert_eq!(config.app_name, "Keryx");
     assert_eq!(config.whisper.beam_size, 5);
     assert_eq!(config.youtube_oauth.max_tags_total_chars, 500);
+    assert_eq!(config.ui.default_appearance, "anthracite");
 
     let profile = ChurchProfile::load_from_path(profile_path)
         .expect("church_profile.json must deserialize and validate without error");
