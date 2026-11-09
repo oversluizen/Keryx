@@ -733,3 +733,124 @@ fn test_tc_krx_023_redact_whisper_transcript_strips_censored_words_and_segments(
     assert!(!redacted.segments[1].text.contains("geheim"));
     assert_eq!(redacted.segments[1].text, "maar dit blijft behouden");
 }
+
+#[test]
+fn test_tc_krx_023_redaction_mid_segment_split_and_timestamp_rebasing() {
+    // 1. Reject NaN/infinite bounds and full-duration SpliceCut
+    assert!(RedactionPlan::new(f64::NAN, 100.0, vec![]).is_err());
+    let full_cut = vec![RedactionSegment {
+        start_sec: 10.0,
+        end_sec: 100.0,
+        mode: RedactionMode::SpliceCut,
+        reason: "Volledig geknipt".to_string(),
+    }];
+    assert!(
+        RedactionPlan::new(10.0, 100.0, full_cut).is_err(),
+        "Full-duration SpliceCut leaving 0 kept intervals must be rejected"
+    );
+
+    // 2. Boundary SpliceCut at exact in_point_sec and intermediate SpliceCut
+    let plan = RedactionPlan::new(
+        10.0,
+        100.0,
+        vec![
+            RedactionSegment {
+                start_sec: 10.0,
+                end_sec: 20.0,
+                mode: RedactionMode::SpliceCut,
+                reason: "Start cut op in_point".to_string(),
+            },
+            RedactionSegment {
+                start_sec: 40.0,
+                end_sec: 50.0,
+                mode: RedactionMode::SpliceCut,
+                reason: "Mid-segment pastoraal moment".to_string(),
+            },
+        ],
+    )
+    .expect("Valid boundary and mid redaction plan");
+
+    // Kept intervals: [20..40] (20s) and [50..100] (50s) -> effective 70s
+    assert_eq!(plan.kept_intervals(), vec![(20.0, 40.0), (50.0, 100.0)]);
+    assert_relative_eq!(plan.effective_duration_sec(), 70.0);
+
+    // Timestamp rebasing:
+    // - 15.0s is inside SpliceCut [10..20] -> None
+    // - 25.0s is 5s into first kept interval [20..40] -> Some(5.0)
+    // - 45.0s is inside SpliceCut [40..50] -> None
+    // - 60.0s is 10s into second kept interval [50..100] after 20s first interval -> Some(30.0)
+    assert_eq!(plan.rebase_timestamp(15.0), None);
+    assert_relative_eq!(plan.rebase_timestamp(25.0).unwrap(), 5.0);
+    assert_eq!(plan.rebase_timestamp(45.0), None);
+    assert_relative_eq!(plan.rebase_timestamp(60.0).unwrap(), 30.0);
+
+    // 3. Mid-segment redaction splits a single WhisperSegment into two non-overlapping segments
+    let transcript = WhisperTranscript {
+        language: "nl".to_string(),
+        segments: vec![WhisperSegment {
+            id: 1,
+            start: 35.0,
+            end: 55.0,
+            text: "voor de knip geheim deel na de knip".to_string(),
+            words: vec![
+                WhisperWord {
+                    word: "voor".to_string(),
+                    start: 35.0,
+                    end: 36.5,
+                },
+                WhisperWord {
+                    word: "de".to_string(),
+                    start: 36.6,
+                    end: 37.5,
+                },
+                WhisperWord {
+                    word: "knip".to_string(),
+                    start: 37.6,
+                    end: 39.0,
+                },
+                WhisperWord {
+                    word: "geheim".to_string(),
+                    start: 41.0,
+                    end: 44.0,
+                },
+                WhisperWord {
+                    word: "deel".to_string(),
+                    start: 44.5,
+                    end: 48.0,
+                },
+                WhisperWord {
+                    word: "na".to_string(),
+                    start: 51.0,
+                    end: 52.0,
+                },
+                WhisperWord {
+                    word: "de".to_string(),
+                    start: 52.1,
+                    end: 53.0,
+                },
+                WhisperWord {
+                    word: "knip".to_string(),
+                    start: 53.1,
+                    end: 55.0,
+                },
+            ],
+        }],
+    };
+
+    let redacted = plan.redact_transcript(&transcript);
+    assert_eq!(redacted.segments.len(), 2);
+    assert_eq!(redacted.segments[0].text, "voor de knip");
+    assert_relative_eq!(redacted.segments[0].start, 35.0);
+    assert_relative_eq!(redacted.segments[0].end, 39.0);
+    assert_eq!(redacted.segments[1].text, "na de knip");
+    assert_relative_eq!(redacted.segments[1].start, 51.0);
+    assert_relative_eq!(redacted.segments[1].end, 55.0);
+
+    // Rebased transcript shifts [35..39] -> [15..19] and [51..55] -> [21..25]
+    let rebased = plan.redact_and_rebase_transcript(&transcript);
+    assert_eq!(rebased.segments.len(), 2);
+    assert_relative_eq!(rebased.segments[0].start, 15.0);
+    assert_relative_eq!(rebased.segments[0].end, 19.0);
+    assert_relative_eq!(rebased.segments[1].start, 21.0);
+    assert_relative_eq!(rebased.segments[1].end, 25.0);
+}

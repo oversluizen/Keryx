@@ -4,9 +4,14 @@
 //! - SPEC-001 `TC-KRX-018`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
+use crate::ui::step_shorts_studio::StepShortsStudio;
+use crate::ui::step_text_metadata::StepTextMetadata;
 use crate::ui::theme::StudioThemeTokens;
-use egui::CornerRadius;
-use egui_macview::{MacButtonCell, MacCard, MacForm, MacScrollView, MacStackView, MacTheme};
+use egui::{CornerRadius, Ui};
+use egui_macview::{
+    MacButtonCell, MacCard, MacForm, MacInputCell, MacScrollView, MacSegmentedControl,
+    MacStackView, MacTheme, MacToggle,
+};
 
 /// Parameters passed to the inspector panel renderer.
 pub struct InspectorParams {
@@ -136,4 +141,170 @@ pub fn render_inspector_panel(
                 });
             scroll_ui.add_space(tokens.panel_padding);
         });
+}
+
+/// Renders the Podcast RSS 2.0 Feed & Channels tab for [`StepTextMetadata`].
+pub(crate) fn render_podcast_rss_section(
+    step: &mut StepTextMetadata,
+    ui: &mut Ui,
+    theme: &MacTheme,
+    tokens: &StudioThemeTokens,
+) {
+    ui.label(
+        egui::RichText::new("Podcast RSS 2.0 Feed & Syndicatie-kanalen (Optie 1):")
+            .strong()
+            .color(theme.label()),
+    );
+    ui.add_space(tokens.row_spacing);
+    ui.label(
+        egui::RichText::new("Publieke RSS 2.0 Feed URL (podcast.xml):")
+            .color(theme.secondary_label()),
+    );
+    MacInputCell::new("podcast_rss_url_input", &mut step.podcast_rss_url)
+        .placeholder("https://media.ebghetbaken.nl/podcast.xml")
+        .width(tokens.short_preview_width * 2.0)
+        .theme(theme)
+        .show(ui);
+
+    ui.add_space(tokens.row_spacing);
+    ui.label(
+        egui::RichText::new("Cloudflare R2 / S3 Opslag Bucket:").color(theme.secondary_label()),
+    );
+    MacInputCell::new("podcast_r2_bucket_input", &mut step.podcast_r2_bucket)
+        .placeholder("keryx-baken-podcast")
+        .width(tokens.short_preview_width * 2.0)
+        .theme(theme)
+        .show(ui);
+
+    ui.add_space(tokens.panel_padding);
+    MacCard::new().theme(theme).show_content(ui, |card_ui, _| {
+        let items = [
+            (
+                &mut step.podcast_spotify_enabled,
+                "Spotify for Podcasters (via RSS)",
+            ),
+            (
+                &mut step.podcast_apple_enabled,
+                "Apple Podcasts Connect (via RSS)",
+            ),
+            (
+                &mut step.podcast_youtube_music_enabled,
+                "YouTube Music & ebghetbaken.nl",
+            ),
+        ];
+        for (idx, (flag, text)) in items.into_iter().enumerate() {
+            if idx > 0 {
+                card_ui.add_space(tokens.row_spacing);
+            }
+            card_ui.horizontal(|row| {
+                row.add(MacToggle::new(flag).theme(theme));
+                row.label(egui::RichText::new(text).color(theme.label()));
+            });
+        }
+    });
+
+    ui.add_space(tokens.panel_padding);
+    let pod_label = if step.podcast_published {
+        "Podcast MP3 & RSS Feed Gepubliceerd"
+    } else {
+        "Genereer & Publiceer Podcast RSS (podcast.xml)"
+    };
+    if ui
+        .add(
+            MacButtonCell::new(pod_label)
+                .selected(step.podcast_published)
+                .theme(theme),
+        )
+        .clicked()
+    {
+        step.mark_podcast_published();
+    }
+}
+
+/// Renders the 4-Platform Socials, Schedule Selector, WhatsApp Share, and Controle 3 section for [`StepShortsStudio`].
+pub(crate) fn render_socials_and_schedule_section(
+    step: &mut StepShortsStudio,
+    ui: &mut Ui,
+    theme: &MacTheme,
+    tokens: &StudioThemeTokens,
+) {
+    ui.label(
+        egui::RichText::new("Doelplatformen & Publicatie-inplanning:")
+            .strong()
+            .color(theme.label()),
+    );
+    ui.add_space(tokens.row_spacing);
+
+    MacCard::new().theme(theme).show_content(ui, |card_ui, _| {
+        card_ui.horizontal(|row| {
+            row.add(MacToggle::new(&mut step.publish_yt_shorts).theme(theme));
+            row.label(egui::RichText::new("YouTube Shorts").color(theme.label()));
+            row.add_space(tokens.panel_padding);
+            row.add(MacToggle::new(&mut step.publish_ig_reels).theme(theme));
+            row.label(egui::RichText::new("Instagram Reels").color(theme.label()));
+        });
+        card_ui.add_space(tokens.row_spacing);
+        card_ui.horizontal(|row| {
+            row.add(MacToggle::new(&mut step.publish_fb_reels).theme(theme));
+            row.label(egui::RichText::new("Facebook Reels").color(theme.label()));
+            row.add_space(tokens.panel_padding);
+            row.add(MacToggle::new(&mut step.publish_tiktok).theme(theme));
+            row.label(egui::RichText::new("TikTok").color(theme.label()));
+        });
+    });
+
+    ui.add_space(tokens.row_spacing);
+    let sched_modes = ["Direct publiceren", "Inplannen", "Concept / Verborgen"];
+    let mut cur_sched = step.schedule_mode_idx;
+    MacSegmentedControl::new(&sched_modes, cur_sched)
+        .theme(theme)
+        .show(ui, |idx| {
+            cur_sched = idx;
+        });
+    step.schedule_mode_idx = cur_sched;
+
+    if step.schedule_mode_idx == 1 {
+        ui.add_space(tokens.row_spacing);
+        MacInputCell::new("schedule_iso_input", &mut step.scheduled_iso8601)
+            .placeholder("2026-11-02T19:00:00Z")
+            .width(tokens.short_preview_width * 2.0)
+            .theme(theme)
+            .show(ui);
+    }
+
+    ui.add_space(tokens.row_spacing);
+    let wa_label = if step.whatsapp_share_copied {
+        "WhatsApp / Gemeente-app Deeltekst Gekopieerd"
+    } else {
+        "Kopieer WhatsApp / Gemeente-app Deeltekst"
+    };
+    if ui
+        .add(
+            MacButtonCell::new(wa_label)
+                .selected(step.whatsapp_share_copied)
+                .theme(theme),
+        )
+        .clicked()
+    {
+        let _ = step.copy_whatsapp_share_text();
+    }
+
+    ui.add_space(tokens.panel_padding);
+    let gate3_label = if step.gate3_approved {
+        "Controle 3: Goedgekeurd (Shorts & Socials)"
+    } else if step.can_approve_gate3() {
+        "Keur Controle 3 Goed (Start Render & Publicatie)"
+    } else {
+        "Controle 3 Vergrendeld (Vereist eerst Preview-frame)"
+    };
+    if ui
+        .add(
+            MacButtonCell::new(gate3_label)
+                .selected(step.gate3_approved)
+                .theme(theme),
+        )
+        .clicked()
+    {
+        let _ = step.approve_gate3();
+    }
 }

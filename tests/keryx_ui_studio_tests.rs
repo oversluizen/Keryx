@@ -496,8 +496,32 @@ fn test_tc_krx_027_studio_ui_redaction_podcast_socials_and_dutch_controles() {
     shell.step_shorts.set_schedule_mode(1); // Inplannen
     assert_eq!(shell.step_shorts.schedule_mode_idx, 1);
 
+    shell.step_shorts.publish_tiktok = false;
+    let social_post = shell.step_shorts.build_social_post();
+    assert_eq!(social_post.platforms.len(), 3);
+    assert!(!social_post
+        .platforms
+        .contains(&keryx::services::SocialPlatform::TikTok));
+    assert!(matches!(
+        social_post.schedule,
+        keryx::services::PublishSchedule::Scheduled { .. }
+    ));
+    shell.step_shorts.publish_tiktok = true;
+
     shell.step_shorts.set_camera_crop_x_pct(82.5);
     assert_eq!(shell.step_shorts.camera_crop_x_pct, 82.5);
+    let profile = keryx::config::ChurchProfile::load_from_path(std::path::Path::new(
+        "config/church_profile.json",
+    ))
+    .unwrap();
+    let custom_filter = keryx::domain::ShortsCompositor::build_stack_filter_complex_with_focus(
+        &profile,
+        "in.mp4",
+        "logo.png",
+        "out",
+        Some(shell.step_shorts.camera_crop_x_pct),
+    );
+    assert!(custom_filter.ends_with("setsar=1:1,setdar=9/16[out]"));
 
     let wa_text = shell.step_shorts.copy_whatsapp_share_text();
     assert!(shell.step_shorts.whatsapp_share_copied);

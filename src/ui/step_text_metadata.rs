@@ -4,11 +4,12 @@
 //! - SPEC-001 `TC-KRX-020` & `TC-KRX-027`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
+use crate::ui::inspector_panel::render_podcast_rss_section;
 use crate::ui::theme::StudioThemeTokens;
 use egui::Ui;
 use egui_macview::{
     MacButtonCell, MacCard, MacInputCell, MacSegmentedControl, MacTableColumn, MacTableView,
-    MacTheme, MacToggle, MacTokenField,
+    MacTheme, MacTokenField,
 };
 use std::collections::BTreeSet;
 
@@ -161,25 +162,9 @@ impl StepTextMetadata {
         ui.add_space(tokens.panel_padding);
 
         match self.selected_tab {
-            0 => {
-                ui.label(
-                    egui::RichText::new("Spreektekst Transcript (Schoon Markdown):")
-                        .strong()
-                        .color(theme.label()),
-                );
-                ui.add_space(tokens.row_spacing);
-                MacCard::new()
-                    .theme(theme)
-                    .show_content(ui, |card_ui, _style| {
-                        card_ui.label(
-                            egui::RichText::new(&self.markdown_text)
-                                .monospace()
-                                .color(theme.label()),
-                        );
-                    });
-            }
+            0 => self.render_markdown_and_qa_tab(ui, theme, tokens),
             1 => self.render_youtube_metadata_tab(ui, theme, tokens),
-            _ => self.render_podcast_rss_tab(ui, theme, tokens),
+            _ => render_podcast_rss_section(self, ui, theme, tokens),
         }
 
         ui.add_space(tokens.panel_padding);
@@ -195,6 +180,52 @@ impl StepTextMetadata {
         if ui.add(gate2_btn).clicked() {
             self.approve_gate2();
         }
+    }
+
+    fn render_markdown_and_qa_tab(
+        &mut self,
+        ui: &mut Ui,
+        theme: &MacTheme,
+        tokens: &StudioThemeTokens,
+    ) {
+        ui.label(
+            egui::RichText::new("Spreektekst Transcript (Schoon Markdown):")
+                .strong()
+                .color(theme.label()),
+        );
+        ui.add_space(tokens.row_spacing);
+        MacCard::new().theme(theme).show_content(ui, |c_ui, _| {
+            c_ui.label(
+                egui::RichText::new(&self.markdown_text)
+                    .monospace()
+                    .color(theme.label()),
+            );
+        });
+
+        ui.add_space(tokens.panel_padding);
+        ui.label(
+            egui::RichText::new("Zaalvragen & Verdieping (Q&A):")
+                .strong()
+                .color(theme.label()),
+        );
+        let qa_cols = [
+            MacTableColumn::new("Vraag", tokens.inspector_initial_width),
+            MacTableColumn::new("Antwoord", tokens.inspector_initial_width),
+        ];
+        MacTableView::new(
+            "qa_pairs_table",
+            &qa_cols,
+            self.qa_pairs.len(),
+            &mut self.selected_qa,
+        )
+        .row_height(tokens.table_row_height)
+        .theme(theme)
+        .show(ui, |cell_ui, row, col| {
+            if let Some((q, a)) = self.qa_pairs.get(row) {
+                cell_ui
+                    .label(egui::RichText::new(if col == 0 { q } else { a }).color(theme.label()));
+            }
+        });
     }
 
     fn render_youtube_metadata_tab(
@@ -215,36 +246,29 @@ impl StepTextMetadata {
             .show(ui);
 
         ui.add_space(tokens.row_spacing);
-
         ui.label(
             egui::RichText::new("YouTube Beschrijving (Samenvatting):")
                 .strong()
                 .color(theme.label()),
         );
-        MacCard::new()
-            .theme(theme)
-            .show_content(ui, |card_ui, _style| {
-                card_ui.label(egui::RichText::new(&self.youtube_description).color(theme.label()));
-            });
+        MacCard::new().theme(theme).show_content(ui, |c_ui, _| {
+            c_ui.label(egui::RichText::new(&self.youtube_description).color(theme.label()));
+        });
 
         ui.add_space(tokens.row_spacing);
-
         ui.label(
             egui::RichText::new("Vergrendeld Kerkprofiel & Footer (Onwijzigbaar):")
                 .color(theme.secondary_label()),
         );
-        MacCard::new()
-            .theme(theme)
-            .show_content(ui, |card_ui, _style| {
-                card_ui.label(
-                    egui::RichText::new(&self.locked_church_footer)
-                        .monospace()
-                        .color(theme.secondary_label()),
-                );
-            });
+        MacCard::new().theme(theme).show_content(ui, |c_ui, _| {
+            c_ui.label(
+                egui::RichText::new(&self.locked_church_footer)
+                    .monospace()
+                    .color(theme.secondary_label()),
+            );
+        });
 
         ui.add_space(tokens.panel_padding);
-
         ui.label(
             egui::RichText::new("Hoofdstukken (Chapters):")
                 .strong()
@@ -254,28 +278,27 @@ impl StepTextMetadata {
             MacTableColumn::new("Tijdcode", tokens.inspector_initial_width * 0.5),
             MacTableColumn::new("Titel", tokens.inspector_initial_width),
         ];
-        let chapter_count = self.chapters.len();
         MacTableView::new(
             "chapters_table",
             &chapter_cols,
-            chapter_count,
+            self.chapters.len(),
             &mut self.selected_chapter,
         )
         .row_height(tokens.table_row_height)
         .theme(theme)
         .show(ui, |cell_ui, row, col| {
-            if let Some((timecode, title)) = self.chapters.get(row) {
-                let text = if col == 0 { timecode } else { title };
-                cell_ui.label(egui::RichText::new(text).color(theme.label()));
+            if let Some((tc, title)) = self.chapters.get(row) {
+                cell_ui.label(
+                    egui::RichText::new(if col == 0 { tc } else { title }).color(theme.label()),
+                );
             }
         });
 
         ui.add_space(tokens.panel_padding);
-
-        let tag_chars = self.tags_char_count();
         let tag_label = format!(
             "YouTube Tags (Budget: {}/{} tekens):",
-            tag_chars, self.max_tags_budget
+            self.tags_char_count(),
+            self.max_tags_budget
         );
         let tag_color = if self.is_over_tag_budget() {
             theme.system_red()
@@ -283,102 +306,26 @@ impl StepTextMetadata {
             theme.label()
         };
         ui.label(egui::RichText::new(tag_label).strong().color(tag_color));
-
         MacTokenField::new("yt_tags_field", &mut self.tags, &mut self.tag_draft)
             .placeholder("Voeg tag toe...")
             .theme(theme)
             .show(ui);
 
         ui.add_space(tokens.panel_padding);
-
         let update_label = if self.youtube_updated {
             "YouTube Beschrijving Bijgewerkt"
         } else {
             "Werk YouTube-beschrijving Bij"
         };
-        let update_btn = MacButtonCell::new(update_label)
-            .selected(self.youtube_updated)
-            .theme(theme);
-        if ui.add(update_btn).clicked() {
+        if ui
+            .add(
+                MacButtonCell::new(update_label)
+                    .selected(self.youtube_updated)
+                    .theme(theme),
+            )
+            .clicked()
+        {
             self.mark_youtube_updated();
-        }
-    }
-
-    fn render_podcast_rss_tab(
-        &mut self,
-        ui: &mut Ui,
-        theme: &MacTheme,
-        tokens: &StudioThemeTokens,
-    ) {
-        ui.label(
-            egui::RichText::new("Podcast RSS 2.0 Feed & Syndicatie-kanalen (Optie 1):")
-                .strong()
-                .color(theme.label()),
-        );
-        ui.add_space(tokens.row_spacing);
-
-        ui.label(
-            egui::RichText::new("Publieke RSS 2.0 Feed URL (podcast.xml):")
-                .color(theme.secondary_label()),
-        );
-        MacInputCell::new("podcast_rss_url_input", &mut self.podcast_rss_url)
-            .placeholder("https://media.ebghetbaken.nl/podcast.xml")
-            .width(tokens.short_preview_width * 2.0)
-            .theme(theme)
-            .show(ui);
-
-        ui.add_space(tokens.row_spacing);
-
-        ui.label(
-            egui::RichText::new("Cloudflare R2 / S3 Opslag Bucket:").color(theme.secondary_label()),
-        );
-        MacInputCell::new("podcast_r2_bucket_input", &mut self.podcast_r2_bucket)
-            .placeholder("keryx-baken-podcast")
-            .width(tokens.short_preview_width * 2.0)
-            .theme(theme)
-            .show(ui);
-
-        ui.add_space(tokens.panel_padding);
-
-        MacCard::new()
-            .theme(theme)
-            .show_content(ui, |card_ui, _style| {
-                card_ui.horizontal(|row| {
-                    row.add(MacToggle::new(&mut self.podcast_spotify_enabled).theme(theme));
-                    row.label(
-                        egui::RichText::new("Spotify for Podcasters (via RSS)")
-                            .color(theme.label()),
-                    );
-                });
-                card_ui.add_space(tokens.row_spacing);
-                card_ui.horizontal(|row| {
-                    row.add(MacToggle::new(&mut self.podcast_apple_enabled).theme(theme));
-                    row.label(
-                        egui::RichText::new("Apple Podcasts Connect (via RSS)")
-                            .color(theme.label()),
-                    );
-                });
-                card_ui.add_space(tokens.row_spacing);
-                card_ui.horizontal(|row| {
-                    row.add(MacToggle::new(&mut self.podcast_youtube_music_enabled).theme(theme));
-                    row.label(
-                        egui::RichText::new("YouTube Music & ebghetbaken.nl").color(theme.label()),
-                    );
-                });
-            });
-
-        ui.add_space(tokens.panel_padding);
-
-        let pod_label = if self.podcast_published {
-            "Podcast MP3 & RSS Feed Gepubliceerd"
-        } else {
-            "Genereer & Publiceer Podcast RSS (podcast.xml)"
-        };
-        let pod_btn = MacButtonCell::new(pod_label)
-            .selected(self.podcast_published)
-            .theme(theme);
-        if ui.add(pod_btn).clicked() {
-            self.mark_podcast_published();
         }
     }
 }

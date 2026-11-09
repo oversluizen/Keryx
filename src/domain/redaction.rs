@@ -62,10 +62,23 @@ impl RedactionPlan {
         out_point_sec: f64,
         mut segments: Vec<RedactionSegment>,
     ) -> Result<Self, KeryxError> {
-        if in_point_sec < 0.0 || out_point_sec <= in_point_sec {
+        if !in_point_sec.is_finite()
+            || !out_point_sec.is_finite()
+            || in_point_sec < 0.0
+            || out_point_sec <= in_point_sec
+        {
             return Err(KeryxError::Validation(format!(
                 "Invalid outer trim bounds: [{in_point_sec}, {out_point_sec}]"
             )));
+        }
+
+        if segments
+            .iter()
+            .any(|s| !s.start_sec.is_finite() || !s.end_sec.is_finite())
+        {
+            return Err(KeryxError::Validation(
+                "Redaction segment timestamps must be finite numbers".to_string(),
+            ));
         }
 
         segments.sort_by(|a, b| {
@@ -97,11 +110,20 @@ impl RedactionPlan {
             prev_end = seg.end_sec;
         }
 
-        Ok(Self {
+        let plan = Self {
             in_point_sec,
             out_point_sec,
             segments,
-        })
+        };
+
+        if plan.kept_intervals().is_empty() {
+            return Err(KeryxError::Validation(
+                "Redaction plan cuts out the entire sermon duration, leaving 0 kept intervals"
+                    .to_string(),
+            ));
+        }
+
+        Ok(plan)
     }
 
     /// Computes the kept `[start, end]` sub-intervals after splicing out all [`RedactionMode::SpliceCut`] segments.
@@ -142,21 +164,21 @@ impl RedactionPlan {
     /// Builds the deterministic FFmpeg filtergraph expression executing all mutes and splice cuts.
     pub fn build_ffmpeg_redaction_filter(&self) -> String {
         let muted = self.muted_intervals();
-        let mute_chain = if muted.is_empty() {
-            String::new()
-        } else {
-            let exprs: Vec<String> = muted
-                .iter()
-                .map(|(s, e)| format!(",volume=enable='between(t,{s:.2},{e:.2})':volume=0"))
-                .collect();
-            exprs.join("")
-        };
-
         let kept = self.kept_intervals();
         let mut filter_parts = Vec::new();
         let mut concat_inputs = String::new();
 
         for (i, (start, end)) in kept.iter().enumerate() {
+            let mute_chain: String = muted
+                .iter()
+                .filter(|(ms, me)| *me > *start && *ms < *end)
+                .map(|(ms, me)| {
+                    let clamped_s = ms.max(*start);
+                    let clamped_e = me.min(*end);
+                    format!(",volume=enable='between(t,{clamped_s:.2},{clamped_e:.2})':volume=0")
+                })
+                .collect();
+
             filter_parts.push(format!(
                 "[0:v]trim=start={start:.2}:end={end:.2},setpts=PTS-STARTPTS[v{i}];\
                  [0:a]atrim=start={start:.2}:end={end:.2}{mute_chain},asetpts=PTS-STARTPTS[a{i}]"
@@ -172,9 +194,30 @@ impl RedactionPlan {
         filter_parts.join(";")
     }
 
+    /// Maps a source media timestamp `source_sec` into the spliced output timeline (`0.0..=effective_duration_sec`).
+    ///
+    /// Returns `None` if `source_sec` falls outside `[in_point_sec, out_point_sec]` or inside a [`RedactionMode::SpliceCut`].
+    pub fn rebase_timestamp(&self, source_sec: f64) -> Option<f64> {
+        if source_sec < self.in_point_sec || source_sec > self.out_point_sec {
+            return None;
+        }
+        let mut accumulated_out = 0.0;
+        for (start, end) in self.kept_intervals() {
+            if source_sec < start {
+                return None;
+            }
+            if source_sec <= end {
+                return Some(accumulated_out + (source_sec - start));
+            }
+            accumulated_out += end - start;
+        }
+        None
+    }
+
     /// Strips any words or segments overlapping redacted intervals from a [`WhisperTranscript`].
     pub fn redact_transcript(&self, transcript: &WhisperTranscript) -> WhisperTranscript {
         let mut clean_segments = Vec::new();
+        let mut next_id = 1u32;
 
         for seg in &transcript.segments {
             if seg.end <= self.in_point_sec || seg.start >= self.out_point_sec {
@@ -187,36 +230,55 @@ impl RedactionPlan {
                 .any(|red| seg.end > red.start_sec && seg.start < red.end_sec);
 
             if !overlaps_redaction {
-                clean_segments.push(seg.clone());
+                let mut cloned = seg.clone();
+                cloned.id = next_id;
+                next_id += 1;
+                clean_segments.push(cloned);
                 continue;
             }
 
             if !seg.words.is_empty() {
-                let kept_words: Vec<_> = seg
-                    .words
-                    .iter()
-                    .filter(|w| {
-                        !self
-                            .segments
-                            .iter()
-                            .any(|red| w.end > red.start_sec && w.start < red.end_sec)
-                    })
-                    .cloned()
-                    .collect();
-
-                if let (Some(first), Some(last)) = (kept_words.first(), kept_words.last()) {
-                    let rebuilt_text = kept_words
+                let mut current_run = Vec::new();
+                for w in &seg.words {
+                    let word_redacted = self
+                        .segments
+                        .iter()
+                        .any(|red| w.end > red.start_sec && w.start < red.end_sec);
+                    if word_redacted {
+                        if let (Some(first), Some(last)) = (current_run.first(), current_run.last())
+                        {
+                            let rebuilt_text = current_run
+                                .iter()
+                                .map(|item: &crate::services::WhisperWord| item.word.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            clean_segments.push(WhisperSegment {
+                                id: next_id,
+                                start: first.start,
+                                end: last.end,
+                                text: rebuilt_text,
+                                words: std::mem::take(&mut current_run),
+                            });
+                            next_id += 1;
+                        }
+                    } else {
+                        current_run.push(w.clone());
+                    }
+                }
+                if let (Some(first), Some(last)) = (current_run.first(), current_run.last()) {
+                    let rebuilt_text = current_run
                         .iter()
                         .map(|w| w.word.as_str())
                         .collect::<Vec<_>>()
                         .join(" ");
                     clean_segments.push(WhisperSegment {
-                        id: seg.id,
+                        id: next_id,
                         start: first.start,
                         end: last.end,
                         text: rebuilt_text,
-                        words: kept_words,
+                        words: current_run,
                     });
+                    next_id += 1;
                 }
             }
         }
@@ -224,6 +286,43 @@ impl RedactionPlan {
         WhisperTranscript {
             language: transcript.language.clone(),
             segments: clean_segments,
+        }
+    }
+
+    /// Redacts a [`WhisperTranscript`] and rebases all remaining segment and word timestamps
+    /// onto the post-splice output timeline (`0.0..=effective_duration_sec`).
+    pub fn redact_and_rebase_transcript(
+        &self,
+        transcript: &WhisperTranscript,
+    ) -> WhisperTranscript {
+        let redacted = self.redact_transcript(transcript);
+        let mut rebased_segments = Vec::new();
+
+        for mut seg in redacted.segments {
+            let clamped_start = seg.start.max(self.in_point_sec);
+            let clamped_end = seg.end.min(self.out_point_sec);
+            if let (Some(new_start), Some(new_end)) = (
+                self.rebase_timestamp(clamped_start),
+                self.rebase_timestamp(clamped_end),
+            ) {
+                seg.start = new_start;
+                seg.end = new_end;
+                for w in &mut seg.words {
+                    if let (Some(ws), Some(we)) = (
+                        self.rebase_timestamp(w.start.max(self.in_point_sec)),
+                        self.rebase_timestamp(w.end.min(self.out_point_sec)),
+                    ) {
+                        w.start = ws;
+                        w.end = we;
+                    }
+                }
+                rebased_segments.push(seg);
+            }
+        }
+
+        WhisperTranscript {
+            language: redacted.language,
+            segments: rebased_segments,
         }
     }
 }

@@ -92,11 +92,23 @@ impl SocialsPublisher {
         }
     }
 
+    fn validate_schedule(schedule: &PublishSchedule) -> Result<(), KeryxError> {
+        if let PublishSchedule::Scheduled { publish_at_iso8601 } = schedule {
+            if publish_at_iso8601.trim().is_empty() {
+                return Err(KeryxError::Validation(
+                    "Scheduled publication requires a non-empty ISO-8601 timestamp".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Builds the Meta Graph API container creation payload for Instagram Reels.
     pub fn build_instagram_reels_payload(
         post: &ShortSocialPost,
         ig_user_id: &str,
     ) -> Result<Value, KeryxError> {
+        Self::validate_schedule(&post.schedule)?;
         if ig_user_id.trim().is_empty() || post.video_url.trim().is_empty() {
             return Err(KeryxError::Validation(
                 "Instagram Reels requires non-empty ig_user_id and video_url".to_string(),
@@ -118,9 +130,10 @@ impl SocialsPublisher {
         post: &ShortSocialPost,
         fb_page_id: &str,
     ) -> Result<Value, KeryxError> {
-        if fb_page_id.trim().is_empty() {
+        Self::validate_schedule(&post.schedule)?;
+        if fb_page_id.trim().is_empty() || post.video_url.trim().is_empty() {
             return Err(KeryxError::Validation(
-                "Facebook Reels requires non-empty fb_page_id".to_string(),
+                "Facebook Reels requires non-empty fb_page_id and video_url".to_string(),
             ));
         }
 
@@ -145,6 +158,7 @@ impl SocialsPublisher {
 
     /// Builds the TikTok Content Posting API v2 `/v2/post/publish/video/init/` payload.
     pub fn build_tiktok_publish_payload(post: &ShortSocialPost) -> Result<Value, KeryxError> {
+        Self::validate_schedule(&post.schedule)?;
         if post.video_url.trim().is_empty() {
             return Err(KeryxError::Validation(
                 "TikTok publish requires non-empty video_url".to_string(),
@@ -178,6 +192,13 @@ impl SocialsPublisher {
         post: &ShortSocialPost,
         category_id: &str,
     ) -> Result<Value, KeryxError> {
+        Self::validate_schedule(&post.schedule)?;
+        if post.title.trim().is_empty() || category_id.trim().is_empty() {
+            return Err(KeryxError::Validation(
+                "YouTube Short requires non-empty title and category_id".to_string(),
+            ));
+        }
+
         let short_title = if post.title.contains("#Shorts") {
             post.title.clone()
         } else {

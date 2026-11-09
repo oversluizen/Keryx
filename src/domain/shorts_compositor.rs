@@ -1,6 +1,6 @@
 //! FFmpeg filter complex builder for vertical 9:16 Shorts stack compositions.
 
-use crate::config::ChurchProfile;
+use crate::config::{ChurchProfile, TimeScales};
 
 /// Shorts compositor creating 9:16 vertical stack videos from splitscreen livestreams.
 pub struct ShortsCompositor;
@@ -17,9 +17,26 @@ impl ShortsCompositor {
     /// Enforces the mandatory `,setsar=1:1,setdar=9/16` invariant on the output stream.
     pub fn build_stack_filter_complex(
         profile: &ChurchProfile,
+        input_video: &str,
+        logo_path: &str,
+        output_label: &str,
+    ) -> String {
+        Self::build_stack_filter_complex_with_focus(
+            profile,
+            input_video,
+            logo_path,
+            output_label,
+            None,
+        )
+    }
+
+    /// Builds the complete FFmpeg `-filter_complex` string with an optional horizontal camera focus percentage (`0.0..=100.0`).
+    pub fn build_stack_filter_complex_with_focus(
+        profile: &ChurchProfile,
         _input_video: &str,
         _logo_path: &str,
         output_label: &str,
+        camera_crop_x_pct: Option<f32>,
     ) -> String {
         let layout = &profile.shorts_stack_layout;
         let geo = &profile.source_video_geometry;
@@ -52,6 +69,17 @@ impl ShortsCompositor {
             layout.slide_zone.y
         );
 
+        let cam_x = match camera_crop_x_pct {
+            Some(pct) => {
+                let ratio = (pct / TimeScales::percent_divisor()).clamp(0.0, 1.0);
+                let focus_x = (geo.source_width as f32) * ratio;
+                let half_w = (geo.camera_rect.width as f32) * 0.5;
+                let max_x = geo.source_width.saturating_sub(geo.camera_rect.width) as f32;
+                (focus_x - half_w).clamp(0.0, max_x).round() as u32
+            }
+            None => geo.camera_rect.x,
+        };
+
         // Camera layer: crop speaker box and scale into camera zone
         let camera = format!(
             "[0:v]crop={}:{}:{}:{},\
@@ -59,7 +87,7 @@ impl ShortsCompositor {
              [bg_slide][cam]overlay={}:{}[comp]",
             geo.camera_rect.width,
             geo.camera_rect.height,
-            geo.camera_rect.x,
+            cam_x,
             geo.camera_rect.y,
             layout.camera_zone.width,
             layout.camera_zone.height,

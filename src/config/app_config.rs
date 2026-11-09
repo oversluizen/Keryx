@@ -253,6 +253,11 @@ impl TimeScales {
     pub fn millis_per_second() -> u64 {
         1000
     }
+
+    /// Percentage divisor (`100.0`).
+    pub fn percent_divisor() -> f32 {
+        100.0
+    }
 }
 
 impl YouTubeOAuthConfig {

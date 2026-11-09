@@ -548,6 +548,20 @@ fn test_tc_krx_025_socials_publisher_four_platforms_and_whatsapp() {
     assert!(wa_text.contains("Ds. Jaco Oversluizen"));
     assert!(wa_text.contains("https://youtu.be/YTXGTFGjgu0"));
     assert!(wa_text.contains("https://www.ebghetbaken.nl"));
+
+    // 6. Validation of empty video_url or empty scheduled timestamp
+    let mut invalid_post = post.clone();
+    invalid_post.video_url = "   ".to_string();
+    assert!(SocialsPublisher::build_facebook_reels_payload(&invalid_post, "1092837465").is_err());
+    assert!(SocialsPublisher::build_instagram_reels_payload(&invalid_post, "17841400000").is_err());
+    assert!(SocialsPublisher::build_tiktok_publish_payload(&invalid_post).is_err());
+
+    let mut invalid_sched = post.clone();
+    invalid_sched.schedule = PublishSchedule::Scheduled {
+        publish_at_iso8601: "".to_string(),
+    };
+    assert!(SocialsPublisher::build_youtube_short_payload(&invalid_sched, "29").is_err());
+    assert!(SocialsPublisher::build_facebook_reels_payload(&invalid_sched, "1092837465").is_err());
 }
 
 // ============================================================================

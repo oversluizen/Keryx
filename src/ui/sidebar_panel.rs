@@ -1,13 +1,126 @@
-//! Sidebar navigation panel for Keryx Studio.
+//! Sidebar navigation panel and top chrome for Keryx Studio.
 //!
 //! Normative References:
 //! - SPEC-001 `TC-KRX-018`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
-use crate::ui::studio_shell::{format_tracked_small_caps, StudioTab};
+use crate::ui::studio_shell::{format_tracked_small_caps, StudioShell, StudioTab};
 use crate::ui::theme::StudioThemeTokens;
-use egui::CornerRadius;
-use egui_macview::{MacOutlineView, MacTheme};
+use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect, Stroke, StrokeKind};
+use egui_macview::{
+    theme::MacAppearance, MacMenuBar, MacOutlineView, MacSegmentedControl, MacTheme, MacToolbar,
+};
+
+/// Renders the outer window background, compact toolbar, menu bar, and command palette shortcuts.
+pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: Rect) -> Rect {
+    let theme = shell.theme.clone();
+    let tokens = shell.tokens.clone();
+
+    ui.painter_at(full_rect).rect(
+        full_rect,
+        CornerRadius::ZERO,
+        theme.window_background(),
+        Stroke::new(1.0, theme.separator()),
+        StrokeKind::Inside,
+    );
+
+    let toolbar_h = theme.toolbar_metrics().height_compact.points();
+    let toolbar_rect = Rect::from_min_size(full_rect.min, vec2(full_rect.width(), toolbar_h));
+
+    let mut appearance_to_switch = None;
+    let mut is_max = shell.is_maximized;
+    let cur_mode = shell.appearance_idx;
+    let control_h = tokens.toolbar_control_height;
+
+    MacToolbar::new("")
+        .id("keryx_main_toolbar")
+        .compact(true)
+        .theme(&theme)
+        .window_controls_style(shell.window_controls_style)
+        .maximized(&mut is_max)
+        .show_in_rect(ui, toolbar_rect, |tb_ui| {
+            let right_area = tb_ui.max_rect();
+            if right_area.width() > 0.0 {
+                let mut right_ui = tb_ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("toolbar_right_controls")
+                        .max_rect(right_area)
+                        .layout(Layout::right_to_left(Align::Center)),
+                );
+
+                let mode_labels = ["Licht", "Antraciet", "Donker"];
+                let mut selected_idx = cur_mode;
+                MacSegmentedControl::new(&mode_labels, selected_idx)
+                    .theme(&theme)
+                    .height(control_h)
+                    .show(&mut right_ui, |idx| {
+                        selected_idx = idx;
+                    });
+
+                if selected_idx != cur_mode {
+                    appearance_to_switch = Some(match selected_idx {
+                        0 => MacAppearance::Aqua,
+                        1 => MacAppearance::Anthracite,
+                        _ => MacAppearance::DarkAqua,
+                    });
+                }
+            }
+        });
+
+    shell.is_maximized = is_max;
+    if let Some(new_app) = appearance_to_switch {
+        shell.set_appearance(new_app, Some(ui.ctx()));
+    }
+
+    let menu_bar_h = tokens.menu_bar_height;
+    let menu_bar_rect = Rect::from_min_size(
+        pos2(full_rect.min.x, full_rect.min.y + toolbar_h),
+        vec2(full_rect.width(), menu_bar_h),
+    );
+    let mp = ui.painter_at(menu_bar_rect);
+    mp.rect_filled(menu_bar_rect, CornerRadius::ZERO, theme.window_background());
+    mp.line_segment(
+        [
+            pos2(menu_bar_rect.min.x, menu_bar_rect.max.y),
+            pos2(menu_bar_rect.max.x, menu_bar_rect.max.y),
+        ],
+        Stroke::new(1.0, theme.separator()),
+    );
+
+    let mut menu_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("studio_menu_bar")
+            .max_rect(menu_bar_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    menu_ui.add_space(tokens.menu_bar_spacing);
+    if let Some(action) = MacMenuBar::new(
+        &shell.menus,
+        &mut shell.open_menu_idx,
+        &mut shell.highlighted_item_idx,
+    )
+    .theme(&theme)
+    .show(&mut menu_ui)
+    {
+        shell.handle_action(&action);
+    }
+
+    if ui.input_mut(|i| {
+        i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
+            || i.consume_key(egui::Modifiers::CTRL, egui::Key::K)
+            || i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::K)
+    }) {
+        shell.palette.toggle();
+    }
+    if let Some(action) = shell.palette.show(ui.ctx(), &theme) {
+        shell.handle_action(&action);
+    }
+
+    Rect::from_min_max(
+        pos2(full_rect.min.x, full_rect.min.y + toolbar_h + menu_bar_h),
+        full_rect.max,
+    )
+}
 
 /// Renders the sidebar navigation panel containing services status and workflow steps.
 pub fn render_sidebar_panel(

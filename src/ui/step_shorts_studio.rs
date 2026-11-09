@@ -5,11 +5,12 @@
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
 use crate::services::{PublishSchedule, ShortSocialPost, SocialPlatform, SocialsPublisher};
+use crate::ui::inspector_panel::render_socials_and_schedule_section;
 use crate::ui::theme::StudioThemeTokens;
 use egui::{Ui, Vec2};
 use egui_macview::{
-    MacButtonCell, MacCard, MacInputCell, MacPopUpButton, MacSegmentedControl, MacSlider,
-    MacTableColumn, MacTableView, MacTheme, MacThumbnailCell, MacToggle, MacTokenField,
+    MacCard, MacPopUpButton, MacSegmentedControl, MacSlider, MacTableColumn, MacTableView,
+    MacTheme, MacThumbnailCell, MacTokenField,
 };
 use std::collections::BTreeSet;
 
@@ -126,27 +127,56 @@ impl StepShortsStudio {
         self.camera_crop_x_pct = pct;
     }
 
-    /// Formats and marks the WhatsApp / Gemeente-app announcement share text as copied.
-    pub fn copy_whatsapp_share_text(&mut self) -> String {
+    /// Returns the list of enabled target social platforms from the 4 UI toggles.
+    pub fn active_platforms(&self) -> Vec<SocialPlatform> {
+        let mut out = Vec::new();
+        if self.publish_yt_shorts {
+            out.push(SocialPlatform::YouTubeShorts);
+        }
+        if self.publish_ig_reels {
+            out.push(SocialPlatform::InstagramReels);
+        }
+        if self.publish_fb_reels {
+            out.push(SocialPlatform::FacebookReels);
+        }
+        if self.publish_tiktok {
+            out.push(SocialPlatform::TikTok);
+        }
+        out
+    }
+
+    /// Returns the active [`PublishSchedule`] corresponding to `schedule_mode_idx`.
+    pub fn active_schedule(&self) -> PublishSchedule {
+        match self.schedule_mode_idx {
+            0 => PublishSchedule::Immediate,
+            1 => PublishSchedule::Scheduled {
+                publish_at_iso8601: self.scheduled_iso8601.clone(),
+            },
+            _ => PublishSchedule::DraftOnly,
+        }
+    }
+
+    /// Constructs a [`ShortSocialPost`] from the current Step 4 studio controls.
+    pub fn build_social_post(&self) -> ShortSocialPost {
         let title = self
             .shorts_titles
             .get(self.selected_short_idx)
             .cloned()
             .unwrap_or_else(|| "Korte Preek-overdenking".to_string());
-        let post = ShortSocialPost {
+        ShortSocialPost {
             title,
             caption: self.caption.clone(),
             hashtags: self.ig_hashtags.clone(),
             video_url: "https://media.ebghetbaken.nl/shorts/short_01.mp4".to_string(),
             sermon_youtube_url: "https://youtu.be/YTXGTFGjgu0".to_string(),
-            schedule: PublishSchedule::Immediate,
-            platforms: vec![
-                SocialPlatform::YouTubeShorts,
-                SocialPlatform::InstagramReels,
-                SocialPlatform::FacebookReels,
-                SocialPlatform::TikTok,
-            ],
-        };
+            schedule: self.active_schedule(),
+            platforms: self.active_platforms(),
+        }
+    }
+
+    /// Formats and marks the WhatsApp / Gemeente-app announcement share text as copied.
+    pub fn copy_whatsapp_share_text(&mut self) -> String {
+        let post = self.build_social_post();
         self.whatsapp_share_copied = true;
         SocialsPublisher::format_whatsapp_share_text(
             &post,
@@ -177,7 +207,6 @@ impl StepShortsStudio {
                 .strong()
                 .color(theme.label()),
         );
-
         ui.add_space(tokens.row_spacing);
 
         if !self.shorts_titles.is_empty() {
@@ -191,7 +220,6 @@ impl StepShortsStudio {
         }
 
         ui.add_space(tokens.panel_padding);
-
         ui.label(
             egui::RichText::new("9:16 Stilstaand Preview-frame & Camera X-Focus (%):")
                 .strong()
@@ -203,11 +231,10 @@ impl StepShortsStudio {
             .theme(theme)
             .width(tokens.short_preview_width)
             .height(tokens.short_preview_height)
-            .show_content(ui, |card_ui, _bg_style| {
+            .show_content(ui, |card_ui, _| {
                 if let Some(ref path) = self.preview_frame_path {
                     card_ui.label(
-                        egui::RichText::new(format!("Preview: {}", path))
-                            .color(theme.system_green()),
+                        egui::RichText::new(format!("Preview: {path}")).color(theme.system_green()),
                     );
                 } else {
                     card_ui.label(
@@ -224,7 +251,6 @@ impl StepShortsStudio {
             });
 
         ui.add_space(tokens.row_spacing);
-
         ui.label(
             egui::RichText::new(format!(
                 "Camera Horizontale Focus: {:.1}%",
@@ -240,12 +266,9 @@ impl StepShortsStudio {
         .show(ui);
 
         ui.add_space(tokens.panel_padding);
-
         self.render_srt_and_tags_section(ui, theme, tokens);
-
         ui.add_space(tokens.panel_padding);
-
-        self.render_socials_and_schedule_section(ui, theme, tokens);
+        render_socials_and_schedule_section(self, ui, theme, tokens);
     }
 
     fn render_srt_and_tags_section(
@@ -264,11 +287,10 @@ impl StepShortsStudio {
             MacTableColumn::new("Eind", tokens.inspector_initial_width * 0.5),
             MacTableColumn::new("Tekst", tokens.inspector_initial_width),
         ];
-        let srt_count = self.srt_lines.len();
         MacTableView::new(
             "srt_table",
             &srt_cols,
-            srt_count,
+            self.srt_lines.len(),
             &mut self.selected_srt_row,
         )
         .row_height(tokens.table_row_height)
@@ -285,7 +307,6 @@ impl StepShortsStudio {
         });
 
         ui.add_space(tokens.panel_padding);
-
         let platforms = ["YouTube Shorts Tags", "Reels & TikTok #Hashtags"];
         let mut cur_plat = self.selected_platform;
         MacSegmentedControl::new(&platforms, cur_plat)
@@ -294,7 +315,6 @@ impl StepShortsStudio {
                 cur_plat = idx;
             });
         self.selected_platform = cur_plat;
-
         ui.add_space(tokens.row_spacing);
 
         if self.selected_platform == 0 {
@@ -315,92 +335,6 @@ impl StepShortsStudio {
             .placeholder("Voeg #hashtag toe...")
             .theme(theme)
             .show(ui);
-        }
-    }
-
-    fn render_socials_and_schedule_section(
-        &mut self,
-        ui: &mut Ui,
-        theme: &MacTheme,
-        tokens: &StudioThemeTokens,
-    ) {
-        ui.label(
-            egui::RichText::new("Doelplatformen & Publicatie-inplanning:")
-                .strong()
-                .color(theme.label()),
-        );
-        ui.add_space(tokens.row_spacing);
-
-        MacCard::new()
-            .theme(theme)
-            .show_content(ui, |card_ui, _style| {
-                card_ui.horizontal(|row| {
-                    row.add(MacToggle::new(&mut self.publish_yt_shorts).theme(theme));
-                    row.label(egui::RichText::new("YouTube Shorts").color(theme.label()));
-                    row.add_space(tokens.panel_padding);
-                    row.add(MacToggle::new(&mut self.publish_ig_reels).theme(theme));
-                    row.label(egui::RichText::new("Instagram Reels").color(theme.label()));
-                });
-                card_ui.add_space(tokens.row_spacing);
-                card_ui.horizontal(|row| {
-                    row.add(MacToggle::new(&mut self.publish_fb_reels).theme(theme));
-                    row.label(egui::RichText::new("Facebook Reels").color(theme.label()));
-                    row.add_space(tokens.panel_padding);
-                    row.add(MacToggle::new(&mut self.publish_tiktok).theme(theme));
-                    row.label(egui::RichText::new("TikTok").color(theme.label()));
-                });
-            });
-
-        ui.add_space(tokens.row_spacing);
-
-        let sched_modes = ["Direct publiceren", "Inplannen", "Concept / Verborgen"];
-        let mut cur_sched = self.schedule_mode_idx;
-        MacSegmentedControl::new(&sched_modes, cur_sched)
-            .theme(theme)
-            .show(ui, |idx| {
-                cur_sched = idx;
-            });
-        self.schedule_mode_idx = cur_sched;
-
-        if self.schedule_mode_idx == 1 {
-            ui.add_space(tokens.row_spacing);
-            MacInputCell::new("schedule_iso_input", &mut self.scheduled_iso8601)
-                .placeholder("2026-11-02T19:00:00Z")
-                .width(tokens.short_preview_width * 2.0)
-                .theme(theme)
-                .show(ui);
-        }
-
-        ui.add_space(tokens.row_spacing);
-
-        let wa_label = if self.whatsapp_share_copied {
-            "WhatsApp / Gemeente-app Deeltekst Gekopieerd"
-        } else {
-            "Kopieer WhatsApp / Gemeente-app Deeltekst"
-        };
-        let wa_btn = MacButtonCell::new(wa_label)
-            .selected(self.whatsapp_share_copied)
-            .theme(theme);
-        if ui.add(wa_btn).clicked() {
-            let _ = self.copy_whatsapp_share_text();
-        }
-
-        ui.add_space(tokens.panel_padding);
-
-        let gate3_label = if self.gate3_approved {
-            "Controle 3: Goedgekeurd (Shorts & Socials)"
-        } else if self.can_approve_gate3() {
-            "Keur Controle 3 Goed (Start Render & Publicatie)"
-        } else {
-            "Controle 3 Vergrendeld (Vereist eerst Preview-frame)"
-        };
-
-        let gate3_btn = MacButtonCell::new(gate3_label)
-            .selected(self.gate3_approved)
-            .theme(theme);
-
-        if ui.add(gate3_btn).clicked() {
-            let _ = self.approve_gate3();
         }
     }
 }

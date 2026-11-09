@@ -400,9 +400,9 @@ fn test_guard_modularity_limits_gl1015() {
             ));
         }
 
-        if esloc >= 400 {
+        if esloc >= 300 {
             violations.push(format!(
-                "  - {relative_path}: {esloc} eSLOC exceeds GL-1015 modularity limit (max 399 eSLOC)."
+                "  - {relative_path}: {esloc} eSLOC exceeds GL-1015 modularity limit (max 299 eSLOC)."
             ));
         }
 
