@@ -1,15 +1,139 @@
 //! Default sermon data seeder for Keryx Studio.
 //!
 //! Normative References:
-//! - SPEC-001 `TC-KRX-018`
+//! - SPEC-001 `TC-KRX-018`, `TC-KRX-028`, `TC-KRX-029` & `TC-KRX-031`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
-use crate::domain::RedactionMode;
+use crate::domain::{RedactionMode, RedactionSegment, VideoCatalogEntry, VideoWorkflowStatus};
+use crate::services::{WhisperSegment, WhisperTranscript};
 use crate::ui::step_audio_zones::StepAudioZones;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
 use crate::ui::theme::StudioThemeTokens;
+
+/// Builds a realistic timestamped Whisper transcript for the seeded sermon using token bounds.
+pub fn seed_default_transcript(tokens: &StudioThemeTokens) -> WhisperTranscript {
+    let s0 = tokens.default_sermon_in_sec as f64;
+    let s1 = tokens.default_short_start_sec as f64;
+    let s2 = (tokens.default_short_start_sec + tokens.scrubber_height) as f64;
+    let s3 = tokens.default_short_end_sec as f64;
+    let s4 = tokens.default_redact_start_sec as f64;
+    let s5 = tokens.default_redact_end_sec as f64;
+
+    WhisperTranscript {
+        language: "nl".to_string(),
+        segments: vec![
+            WhisperSegment {
+                id: 1,
+                start: s0,
+                end: s0 + (tokens.table_header_height as f64),
+                text: "Gemeente, vandaag openen wij het boek Jozua bij hoofdstuk zes over Jericho."
+                    .to_string(),
+                words: Vec::new(),
+            },
+            WhisperSegment {
+                id: 2,
+                start: s1,
+                end: s2,
+                text: "Bij geen van beide! Ik ben de bevelhebber van het leger van de HEER."
+                    .to_string(),
+                words: Vec::new(),
+            },
+            WhisperSegment {
+                id: 3,
+                start: s2,
+                end: s3,
+                text: "God kiest geen partij in onze menselijke kampen, Hij vraagt onze overgave."
+                    .to_string(),
+                words: Vec::new(),
+            },
+            WhisperSegment {
+                id: 4,
+                start: s4,
+                end: s5,
+                text: "Persoonlijk pastoraal voorbedepunt tijdens de zaalvragen.".to_string(),
+                words: Vec::new(),
+            },
+        ],
+    }
+}
+
+/// Builds the default multi-video sermon catalog for Step 1.
+pub fn seed_video_catalog(tokens: &StudioThemeTokens) -> Vec<VideoCatalogEntry> {
+    let transcript_jozua6 = seed_default_transcript(tokens);
+
+    let mut v1 = VideoCatalogEntry::new(
+        "YTXGTFGjgu0",
+        "2026-11-01",
+        "Cherem en de Ban in het Oude Testament",
+        "Jozua 6:1-21",
+        "Ds. Jaco Oversluizen",
+        "Jozua",
+        tokens.default_sermon_duration_sec as f64,
+        tokens.default_sermon_in_sec as f64,
+        tokens.default_sermon_out_sec as f64,
+        tokens.default_sermon_zone_split_sec as f64,
+        VideoWorkflowStatus::InReview,
+        "D:\\Video\\YTXGTFGjgu0_raw.mp4",
+        "04 Inner World/My Life/Topics/Homiletiek/Preken/2026-11-01-preek-genocide-ot-cherem-gesproken-tekst.md",
+    );
+    v1.transcript = transcript_jozua6.clone();
+    v1.redactions = vec![RedactionSegment {
+        start_sec: tokens.default_redact_start_sec as f64,
+        end_sec: tokens.default_redact_end_sec as f64,
+        mode: RedactionMode::SpliceCut,
+        reason: "Persoonlijk pastoraal deel tijdens zaalvragen".to_string(),
+    }];
+    v1.short_titles = vec![
+        "Bij geen van beide! — Wie staat er aan jouw kant?".to_string(),
+        "Aan de andere kant van het graf".to_string(),
+    ];
+
+    let mut v2 = VideoCatalogEntry::new(
+        "kL9xP2mQvR4",
+        "2026-11-08",
+        "Achan en het Verborgen Zondeblok",
+        "Jozua 7:1-26",
+        "Ds. Jaco Oversluizen",
+        "Jozua",
+        tokens.second_sermon_duration_sec as f64,
+        tokens.second_sermon_in_sec as f64,
+        tokens.second_sermon_out_sec as f64,
+        tokens.second_sermon_zone_split_sec as f64,
+        VideoWorkflowStatus::NewRaw,
+        "D:\\Video\\kL9xP2mQvR4_raw.mp4",
+        "04 Inner World/My Life/Topics/Homiletiek/Preken/2026-11-08-jozua-7-achan.md",
+    );
+    v2.transcript = transcript_jozua6.clone();
+    v2.short_titles = vec![
+        "Achan en de heiligheid van de gemeente".to_string(),
+        "Waarom verborgen schuld de vooruitgang stopt".to_string(),
+    ];
+
+    let mut v3 = VideoCatalogEntry::new(
+        "mB3zW8nTxQ1",
+        "2026-10-25",
+        "De Bevelhebber van het Leger van de HEER",
+        "Jozua 5:13-15",
+        "Gastspreker Ds. P. de Vries",
+        "Jozua",
+        tokens.third_sermon_duration_sec as f64,
+        tokens.third_sermon_in_sec as f64,
+        tokens.third_sermon_out_sec as f64,
+        tokens.third_sermon_zone_split_sec as f64,
+        VideoWorkflowStatus::Published,
+        "D:\\Video\\mB3zW8nTxQ1_raw.mp4",
+        "04 Inner World/My Life/Topics/Homiletiek/Preken/2026-10-25-jozua-5.md",
+    );
+    v3.transcript = transcript_jozua6;
+    v3.short_titles = vec![
+        "Doe je schoenen van je voeten — Heilige grond".to_string(),
+        "De ontmoeting bij Jericho".to_string(),
+    ];
+
+    vec![v1, v2, v3]
+}
 
 /// Builds initial workflow steps seeded with realistic sermon data (1 Nov 2026, YTXGTFGjgu0).
 pub fn seed_workflow_steps(
@@ -28,6 +152,8 @@ pub fn seed_workflow_steps(
         tokens.default_sermon_duration_sec,
     );
     step1.zone_split_sec = tokens.default_sermon_zone_split_sec;
+    step1.catalog = seed_video_catalog(tokens);
+    step1.transcript = seed_default_transcript(tokens);
     let _ = step1.add_redaction(
         tokens.default_redact_start_sec,
         tokens.default_redact_end_sec,

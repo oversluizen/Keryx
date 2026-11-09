@@ -1,5 +1,6 @@
 //! SQLite repository providing data access and transactions.
 
+use crate::domain::{VideoCatalogEntry, VideoWorkflowStatus};
 use crate::error::KeryxError;
 use crate::storage::schema_v3::migrate_to_v3;
 use rusqlite::{params, Connection};
@@ -270,5 +271,81 @@ impl KeryxRepository {
         let conn = self.lock_conn()?;
         let count: usize = conn.query_row("SELECT count(*) FROM videos", [], |r| r.get(0))?;
         Ok(count)
+    }
+
+    /// Inserts or updates a [`VideoCatalogEntry`] across `videos` and `sermons`.
+    pub fn upsert_video_catalog_entry(&self, entry: &VideoCatalogEntry) -> Result<i64, KeryxError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO videos (video_id, title, upload_date, duration_seconds, description)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                entry.video_id,
+                entry.title,
+                entry.service_date,
+                entry.duration_sec,
+                entry.status.as_db_str()
+            ],
+        )?;
+        conn.execute(
+            "DELETE FROM sermons WHERE video_id = ?1",
+            params![entry.video_id],
+        )?;
+        conn.execute(
+            "INSERT INTO sermons (video_id, speaker, service_date, bible_reference)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                entry.video_id,
+                entry.speaker,
+                entry.service_date,
+                entry.bible_reference
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Lists all [`VideoCatalogEntry`] rows stored in `videos` and `sermons`.
+    pub fn list_video_catalog_entries(&self) -> Result<Vec<VideoCatalogEntry>, KeryxError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT v.video_id, s.id, COALESCE(s.service_date, v.upload_date, ''),
+                    v.title, COALESCE(s.bible_reference, ''), COALESCE(s.speaker, ''),
+                    COALESCE(v.duration_seconds, 0.0), COALESCE(v.description, 'in_review')
+             FROM videos v
+             LEFT JOIN sermons s ON s.video_id = v.video_id
+             ORDER BY COALESCE(s.service_date, v.upload_date, '') DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let vid: String = row.get(0)?;
+            let sermon_id: Option<i64> = row.get(1)?;
+            let date: String = row.get(2)?;
+            let title: String = row.get(3)?;
+            let bible_ref: String = row.get(4)?;
+            let speaker: String = row.get(5)?;
+            let dur: f64 = row.get(6)?;
+            let status_str: String = row.get(7)?;
+            let mut entry = VideoCatalogEntry::new(
+                &vid,
+                date,
+                title,
+                bible_ref,
+                speaker,
+                "",
+                dur,
+                0.0,
+                dur,
+                dur * 0.5,
+                VideoWorkflowStatus::from_db_str(&status_str),
+                format!("D:\\Video\\{vid}_raw.mp4"),
+                "",
+            );
+            entry.sermon_id = sermon_id;
+            Ok(entry)
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
     }
 }

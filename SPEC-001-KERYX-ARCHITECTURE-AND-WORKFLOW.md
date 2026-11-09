@@ -118,6 +118,8 @@ D:\Programmeren\Keryx\
 │   │   ├── state_machine.rs        // Statig HFSM voor de 6 stappen & 3 menselijke Controles
 │   │   ├── audio_zones.rs          // Zone-detectie wiskunde, vaste gain & crossfade-plan
 │   │   ├── redaction.rs            // Privacy & Pastorale Censuur (SpliceCut, MuteAudio, Transcript-redactie)
+│   │   ├── video_library.rs        // Video-overzicht, zoek-/statusfilters & catalogus-synchronisatie
+│   │   ├── text_video_linker.rs    // Bidirectionele Video <-> Tekst koppeling & fragmentselectie
 │   │   ├── transcript_align.rs     // Uitlijning Whisper-segmenten <-> Brontekst & Q&A parser
 │   │   ├── metadata_builder.rs     // Deterministische opbouw YouTube/Instagram + Locked Footer
 │   │   └── shorts_compositor.rs    // Filter-complex builder (Stack-layout + SAR 1:1 invariant)
@@ -129,6 +131,7 @@ D:\Programmeren\Keryx\
 │   │   ├── mod.rs
 │   │   ├── preflight.rs            // 100% Rust Zero-Python tool-verifier & yt-dlp -U auto-updater
 │   │   ├── ffmpeg_runner.rs        // Trait-gebaseerde FFmpeg/FFprobe abstractie (mockable)
+│   │   ├── media_inspector.rs      // Live FFprobe JSON-parser & stilstaande frame-extractie
 │   │   ├── ollama_client.rs        // Lokale LLM client (qwen3.5:9b / gemma4)
 │   │   ├── youtube_client.rs       // OAuth2 (readonly + upload + force-ssl) & videos.insert/update
 │   │   ├── podcast_publisher.rs    // iTunes/Spotify RSS 2.0 XML generator & R2/S3 distributie
@@ -138,6 +141,8 @@ D:\Programmeren\Keryx\
 │       ├── theme.rs                // Tokens, afmetingen & 3-way appearance visuals sync
 │       ├── studio_shell.rs         // egui-macview 3-koloms SplitView (Sidebar, Canvas, Inspector)
 │       ├── step_ingest_cut.rs      // Stap 1 (MacTrimScrubber, Pastorale Censuur / Redactie-tabel)
+│       ├── video_library_panel.rs  // Stap 1 Video-overzicht met zoekbalk & statusfilters
+│       ├── transcript_selector_panel.rs // Stap 1 Interactieve Tekst <-> Video fragmentselector
 │       ├── step_audio_zones.rs     // Stap 2 & Controle 1 (MacLevelIndicator, Zone A/B, Controle 1)
 │       ├── step_text_metadata.rs   // Stap 3 & Controle 2 (Preek .md, YouTube & Podcast RSS/Kanalen)
 │       └── step_shorts_studio.rs   // Stap 4 & Controle 3 (9:16 Preview, 4 Socials, Planning, Camera Focus)
@@ -150,7 +155,7 @@ D:\Programmeren\Keryx\
 
 ---
 
-## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-027`)
+## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-031`)
 
 Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `tests/keryx_core_invariants_tests.rs`, `tests/keryx_services_tests.rs` en `tests/keryx_ui_studio_tests.rs` (`rstest`, `proptest`, `mockall`).
 
@@ -183,3 +188,7 @@ Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `te
 | **`TC-KRX-025`** | Multi-Platform Socials Publisher (`src/services/socials_publisher.rs`) | `SocialsPublisher` bouwt getypeerde publicatie-payloads voor alle 4 de ondersteunde verticale videoplatformen: **YouTube Shorts**, **Instagram Reels** (Meta Graph API `media_type=REELS`), **Facebook Reels** (`/video_reels`), en **TikTok** (`/v2/post/publish/video/init/`), inclusief ondersteuning voor `PublishSchedule` (`Immediate`, `Scheduled { publish_at_iso8601 }`, `DraftOnly`) en een 1-klik WhatsApp / Gemeente-app deeltekst-formatter. |
 | **`TC-KRX-026`** | Zero-Python Preflight Tool Verifier & `yt-dlp` Auto-Updater (`src/services/preflight.rs`) | `PreflightVerifier` verifieert de vereiste standalone cli-tools (`ffmpeg`, `ffprobe`, `yt-dlp`, `deep-filter`, `whisper-cli`, `ollama`) met **0% Python/pip/venv afhankelijkheid** (`has_zero_python_dependency() == true`), en bouwt het deterministische `yt-dlp -U` self-update commando om YouTube-extractiebreuken automatisch te verhelpen. |
 | **`TC-KRX-027`** | Studio UI Integration: Censuur, Podcast, 4 Socials & Nederlandse Controles (`src/ui/`) | `StepIngestCut` bevat de Pastorale Censuur / Redactie-sectie (`MacTableView`, `MacInputCell`, `MacPopUpButton` voor `Wegknippen (Cut)` vs `Dempen (Mute)`, `MacButtonCell`) en toont redactie-zones op `MacTrimScrubber`; `StepTextMetadata` bevat de 3e tab `"Podcast RSS & Kanalen"` met `MacToggle`s voor Spotify, Apple Podcasts en YouTube Music; `StepShortsStudio` bevat 4 platform-toggles (`MacToggle` voor YouTube Shorts, Instagram Reels, Facebook Reels, TikTok), publicatieschema (`MacSegmentedControl`: `"Direct"`, `"Inplannen"`, `"Concept"`), camera X-focus `MacSlider`, en een WhatsApp kopieerknop; alle Engelse `"Gate 1/2/3"` UI-labels zijn vervangen door helder Nederlands (`"Controle 1/2/3"`). |
+| **`TC-KRX-028`** | Video Library Overview & Multi-Criteria Selection Filters (`src/domain/video_library.rs` & `src/storage/repository.rs`) | `VideoCatalogEntry` en `VideoLibraryFilter` ondersteunen case-insensitive tekstzoeken op preektitel, Bijbeltekst, spreker, serie en YouTube video-ID, gecombineerde workflow-statusfiltering (`VideoFilterStatus::All`, `NewRaw`, `InReview`, `Published`), spreker-/seriefiltering, chronologische sortering, en synchronisatie met `KeryxRepository`. |
+| **`TC-KRX-029`** | Bidirectional Video <-> Text Linker & Text-Driven Fragment Selection (`src/domain/text_video_linker.rs`) | `TextVideoLinker` koppelt `WhisperTranscript`-segmenten en woordtimestamps bidirectioneel aan de videotijdlijn: (1) `segment_index_at_time` en `active_word_at_time` voor Time $\rightarrow$ Text; (2) `search_text` voor tekstzoekopdrachten met exacte `[start_sec, end_sec]` sprong-tijdscodes; (3) `resolve_selection` voor het berekenen van het aaneengesloten videobereik `[start_sec, end_sec]`, netto duur, samengevoegde preektekst en woord-begrensde `.srt`-regels uit geselecteerde tekstregels (`BTreeSet<usize>`); (4) 1-klik acties vanuit tekstselectie: `extract_short_from_text_selection` (kernfragment als `ShortHighlightCandidate` met duur-fitness t.o.v. 60..90s / 180s), `redaction_from_text_selection` (directe `RedactionSegment`), en `snap_in_out_to_selection`. |
+| **`TC-KRX-030`** | Live Media Inspector & Frame Preview Extraction (`src/services/media_inspector.rs`) | `MediaInspector` bouwt en parseert `ffprobe -v quiet -print_format json -show_format -show_streams` uitvoer naar `MediaProbeMetadata` (duur, resolutie, video-/audiocodec, samplerate) en genereert deterministische FFmpeg CLI-argumenten voor zowel playhead frame-extractie (`-ss <sec> -i <video> -frames:v 1`) als 9:16 Short preview-extractie op het exacte middelpunt van het geselecteerde tekstfragment. |
+| **`TC-KRX-031`** | Studio UI Integration: Video-Overzicht, Selectiefilters & Interactieve Tekst <-> Video Selector (`src/ui/`) | `StepIngestCut` en `StudioShell` bieden (1) het Video-Overzicht met `MacSearchField`, `MacSegmentedControl` statusfilter (`"Alle"`, `"Nieuw"`, `"In Bewerking"`, `"Gepubliceerd"`) en `MacTableView` (`Datum`, `Titel / Bijbeltekst`, `Spreker`, `Duur`, `Status`) waarmee het aanklikken/selecteren van een video direct de mediapaden, tijdlijn (`MacTrimScrubber`), transcriptie en redacties in de werkruimte laadt; en (2) de Interactieve Tekst $\leftrightarrow$ Video Selector met `MacSearchField`, `MacTableView` (`Tijd`, `Gesproken Tekst`) gekoppeld aan `playhead_sec`, en 1-klik actieknoppen (`"Maak Short van Tekstselectie (Kernfragment)"`, `"Censureer Tekstselectie"`, `"Zet In-punt op Zin"`, `"Zet Uit-punt op Zin"`) die rechtstreeks de tijdlijn, redactietabel en `StepShortsStudio` bijwerken. |

@@ -555,3 +555,146 @@ fn test_tc_krx_027_studio_ui_redaction_podcast_socials_and_dutch_controles() {
         "Inspector must render Dutch 'Controle 1' / 'PUBLICATIE CONTROLES' labels"
     );
 }
+
+/// TC-KRX-031: Studio UI Integration for Video Library Overview, Multi-Criteria Filter Bar,
+/// and Bidirectional Interactive Text <-> Video Selector (jumping playhead, creating Key Sermon Short,
+/// censoring selected sentence, and snapping In/Out points).
+#[test]
+fn test_tc_krx_031_studio_ui_video_library_filters_and_interactive_text_video_selector() {
+    let ctx = Context::default();
+    let theme = MacTheme::new(MacAppearance::Anthracite);
+    let tokens = StudioThemeTokens::default();
+
+    let mut shell = StudioShell::new(theme.clone(), tokens.clone());
+
+    // 1. Video Library & Filter Bar in Step 1
+    assert!(
+        shell.step_ingest.catalog.len() >= 3,
+        "Step 1 must be seeded with a multi-video sermon catalog"
+    );
+    assert_eq!(shell.step_ingest.filtered_catalog().len(), 3);
+
+    // Filter by status: Nieuw (NewRaw)
+    shell
+        .step_ingest
+        .set_status_filter(keryx::domain::VideoFilterStatus::NewRaw);
+    let new_videos = shell.step_ingest.filtered_catalog();
+    assert_eq!(new_videos.len(), 1);
+    assert_eq!(new_videos[0].video_id, "kL9xP2mQvR4");
+
+    // Select that filtered video and verify workspace synchronization across all steps & Inspector
+    shell.select_video_by_id("kL9xP2mQvR4");
+    assert_eq!(shell.step_ingest.active_video_id, "kL9xP2mQvR4");
+    assert!(shell.step_ingest.video_path.contains("kL9xP2mQvR4"));
+    assert!(shell.step_text.youtube_title.contains("Jozua 7"));
+    assert!(shell.active_sermon_details().contains("Jozua 7:1-26"));
+    assert!(shell.step_shorts.shorts_titles[0].contains("Achan"));
+
+    // Reset filter and select the 1 Nov 2026 Jozua 6 sermon (YTXGTFGjgu0)
+    shell
+        .step_ingest
+        .set_status_filter(keryx::domain::VideoFilterStatus::All);
+    shell.step_ingest.set_library_search_query("Jozua 6");
+    assert_eq!(shell.step_ingest.filtered_catalog().len(), 1);
+    shell.select_video_by_id("YTXGTFGjgu0");
+    assert_eq!(shell.step_ingest.active_video_id, "YTXGTFGjgu0");
+    assert!(shell.active_sermon_details().contains("Jozua 6:1-21"));
+    shell.step_ingest.set_library_search_query("");
+
+    // 2. Interactive Text <-> Video Selector in Step 1
+    assert!(
+        shell.step_ingest.transcript.segments.len() >= 4,
+        "Active video must load timestamped Whisper transcript segments"
+    );
+
+    // Search inside spoken sermon text for the key fragment ("bevelhebber")
+    shell.step_ingest.set_transcript_search_query("bevelhebber");
+    let text_matches = shell.step_ingest.filtered_transcript_matches();
+    assert_eq!(text_matches.len(), 1);
+    let key_seg_idx = text_matches[0].segment_index;
+
+    // Selecting the transcript segment jumps playhead_sec to the sentence start!
+    shell
+        .step_ingest
+        .select_transcript_segments(std::iter::once(key_seg_idx).collect());
+    assert_eq!(
+        shell.step_ingest.playhead_sec,
+        text_matches[0].start_sec as f32
+    );
+
+    // Clear search and select a 2-sentence key fragment to extract as a Short
+    shell.step_ingest.set_transcript_search_query("");
+    let mut short_sel = std::collections::BTreeSet::new();
+    short_sel.insert(1);
+    short_sel.insert(2);
+    shell.step_ingest.select_transcript_segments(short_sel);
+
+    let candidate = shell
+        .extract_short_from_selected_text()
+        .expect("Extracting Short from selected sermon text must succeed");
+    assert!(candidate.title.contains("Bij geen van beide!"));
+    assert_eq!(shell.active_tab, StudioTab::ShortsStudio);
+    assert_eq!(
+        shell.step_shorts.short_start_sec,
+        candidate.start_sec as f32
+    );
+    assert_eq!(shell.step_shorts.short_end_sec, candidate.end_sec as f32);
+    assert!(!shell.step_shorts.srt_lines.is_empty());
+
+    // Switch back to Step 1 and test 1-click pastoral redaction from text selection
+    shell.set_active_tab(StudioTab::IngestCut);
+    let prev_redactions = shell.step_ingest.redactions.len();
+    let mut redact_sel = std::collections::BTreeSet::new();
+    redact_sel.insert(0);
+    shell.step_ingest.select_transcript_segments(redact_sel);
+    shell
+        .step_ingest
+        .redact_selected_text(
+            keryx::domain::RedactionMode::MuteAudio,
+            "Naam genoemd in welkom",
+        )
+        .expect("Redacting selected sentence must succeed");
+    assert_eq!(shell.step_ingest.redactions.len(), prev_redactions + 1);
+
+    // Re-redacting the same sentence updates its mode in place without duplicate overlap failure
+    shell
+        .step_ingest
+        .redact_selected_text(
+            keryx::domain::RedactionMode::SpliceCut,
+            "Bijgewerkt naar knip",
+        )
+        .expect("Re-redacting same sentence must update in place");
+    assert_eq!(shell.step_ingest.redactions.len(), prev_redactions + 1);
+
+    // Test snapping In-point and Out-point to selected sentence
+    let mut snap_sel = std::collections::BTreeSet::new();
+    snap_sel.insert(1);
+    shell.step_ingest.select_transcript_segments(snap_sel);
+    shell.step_ingest.snap_in_point_to_selected_text().unwrap();
+    assert_eq!(
+        shell.step_ingest.in_point_sec,
+        shell.step_ingest.transcript.segments[1].start as f32
+    );
+
+    let mut out_sel = std::collections::BTreeSet::new();
+    out_sel.insert(3);
+    shell.step_ingest.select_transcript_segments(out_sel);
+    shell.step_ingest.snap_out_point_to_selected_text().unwrap();
+    assert_eq!(
+        shell.step_ingest.out_point_sec,
+        shell.step_ingest.transcript.segments[3].end as f32
+    );
+
+    // Verify Step 4 midpoint preview generation
+    shell.step_shorts.set_preview_frame_path(None);
+    assert!(!shell.step_shorts.can_approve_gate3());
+    let generated_preview = shell.step_shorts.generate_midpoint_preview_frame();
+    assert!(generated_preview.contains("876s.png"));
+    assert!(shell.step_shorts.can_approve_gate3());
+
+    // 3. Headless UI render verification of both Step 1 and Step 4
+    let mut full_out = ctx.run_ui(RawInput::default(), |ui| {
+        shell.show(ui);
+    });
+    full_out.textures_delta.clear();
+}

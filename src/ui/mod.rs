@@ -12,6 +12,8 @@ pub mod step_text_metadata;
 pub mod studio_seeder;
 pub mod studio_shell;
 pub mod theme;
+pub mod transcript_selector_panel;
+pub mod video_library_panel;
 
 pub use inspector_panel::{render_inspector_panel, InspectorParams};
 pub use sidebar_panel::render_sidebar_panel;
@@ -19,9 +21,11 @@ pub use step_audio_zones::StepAudioZones;
 pub use step_ingest_cut::StepIngestCut;
 pub use step_shorts_studio::StepShortsStudio;
 pub use step_text_metadata::StepTextMetadata;
-pub use studio_seeder::seed_workflow_steps;
+pub use studio_seeder::{seed_default_transcript, seed_video_catalog, seed_workflow_steps};
 pub use studio_shell::{format_tracked_small_caps, StudioShell, StudioTab};
 pub use theme::StudioThemeTokens;
+pub use transcript_selector_panel::render_transcript_selector_section;
+pub use video_library_panel::render_video_library_section;
 
 use egui_macview::{
     theme::{MacAppearance, WindowControlsStyle},

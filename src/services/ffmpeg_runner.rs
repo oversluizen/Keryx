@@ -1,6 +1,7 @@
 //! FFmpeg and FFprobe execution abstraction and deterministic argument vector builders.
 
 use crate::error::KeryxError;
+use crate::services::media_inspector::{MediaInspector, MediaProbeMetadata};
 use std::path::Path;
 
 /// Single loudness measurement point in time.
@@ -39,7 +40,6 @@ pub trait FfmpegServiceTrait: Send + Sync {
 
     /// Renders a finalized vertical 9:16 Short MP4 video.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn render_short(
         &self,
         input_video: &Path,
@@ -50,6 +50,26 @@ pub trait FfmpegServiceTrait: Send + Sync {
         bitrate_kbps: u32,
         output_mp4: &Path,
     ) -> Result<(), KeryxError>;
+
+    /// Probes technical container/stream metadata via `ffprobe` (`TC-KRX-030`).
+    fn probe_media(&self, input_video: &Path) -> Result<MediaProbeMetadata, KeryxError> {
+        MediaInspector::probe_media_file(Path::new("ffprobe"), input_video)
+    }
+
+    /// Extracts a single full-frame PNG at `playhead_sec` via `ffmpeg` (`TC-KRX-030`).
+    fn extract_playhead_frame(
+        &self,
+        input_video: &Path,
+        playhead_sec: f64,
+        output_image: &Path,
+    ) -> Result<(), KeryxError> {
+        MediaInspector::execute_video_frame_extract(
+            Path::new("ffmpeg"),
+            input_video,
+            playhead_sec,
+            output_image,
+        )
+    }
 }
 
 /// Production runner building deterministic CLI argument vectors for child processes.

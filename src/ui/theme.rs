@@ -98,6 +98,30 @@ pub struct StudioThemeTokens {
     pub camera_crop_max_pct: f32,
     /// Maximum YouTube tag budget in characters.
     pub default_max_tags_budget: usize,
+    /// Default maximum characters per SRT subtitle line.
+    pub default_srt_max_chars: usize,
+    /// Default width of search fields in video library and transcript selector.
+    pub search_field_width: f32,
+    /// Default key fragment start timestamp in seconds (840.0s).
+    pub default_short_start_sec: f32,
+    /// Default key fragment end timestamp in seconds (912.0s).
+    pub default_short_end_sec: f32,
+    /// Second catalog video duration in seconds (2740.0s).
+    pub second_sermon_duration_sec: f32,
+    /// Second catalog video in-point in seconds (95.0s).
+    pub second_sermon_in_sec: f32,
+    /// Second catalog video out-point in seconds (2620.0s).
+    pub second_sermon_out_sec: f32,
+    /// Second catalog video zone split in seconds (310.0s).
+    pub second_sermon_zone_split_sec: f32,
+    /// Third catalog video duration in seconds (2410.0s).
+    pub third_sermon_duration_sec: f32,
+    /// Third catalog video in-point in seconds (60.0s).
+    pub third_sermon_in_sec: f32,
+    /// Third catalog video out-point in seconds (2340.0s).
+    pub third_sermon_out_sec: f32,
+    /// Third catalog video zone split in seconds (240.0s).
+    pub third_sermon_zone_split_sec: f32,
     /// 64-sample normalized audio waveform profile for sermons.
     pub sample_waveform: Vec<f32>,
 }
@@ -163,6 +187,18 @@ impl Default for StudioThemeTokens {
             camera_crop_min_pct: 0.0,
             camera_crop_max_pct: 100.0,
             default_max_tags_budget: 500,
+            default_srt_max_chars: 32,
+            search_field_width: 320.0,
+            default_short_start_sec: 840.0,
+            default_short_end_sec: 912.0,
+            second_sermon_duration_sec: 2740.0,
+            second_sermon_in_sec: 95.0,
+            second_sermon_out_sec: 2620.0,
+            second_sermon_zone_split_sec: 310.0,
+            third_sermon_duration_sec: 2410.0,
+            third_sermon_in_sec: 60.0,
+            third_sermon_out_sec: 2340.0,
+            third_sermon_zone_split_sec: 240.0,
             sample_waveform: generate_sample_sermon_waveform(),
         }
     }

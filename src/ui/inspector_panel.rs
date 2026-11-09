@@ -25,6 +25,8 @@ pub struct InspectorParams {
     pub can_undo: bool,
     /// Whether a redo operation is available.
     pub can_redo: bool,
+    /// Formatted summary of the currently active sermon video.
+    pub sermon_details: String,
 }
 
 /// Renders the right inspector pane with workflow gates, sermon details, and history controls.
@@ -103,13 +105,8 @@ pub fn render_inspector_panel(
 
                         MacCard::new().theme(theme).show_content(s_ui, |c_ui, _st| {
                             c_ui.label(
-                                egui::RichText::new(
-                                    "Datum: 1 Nov 2026\n\
-                                     Spreker: Ds. J. Oversluizen\n\
-                                     Tekst: Jozua 6 (Cherem)\n\
-                                     Bron: YTXGTFGjgu0",
-                                )
-                                .color(theme.secondary_label()),
+                                egui::RichText::new(&params.sermon_details)
+                                    .color(theme.secondary_label()),
                             );
                         });
                     });

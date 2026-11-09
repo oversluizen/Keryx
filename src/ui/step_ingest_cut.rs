@@ -1,22 +1,36 @@
-//! Step 1: Ingest, Cut & Pastoral Redaction (Censuur) view for Keryx Studio.
+//! Step 1: Video Library Overview, Ingest, Cut, Bidirectional Text <-> Video Selector & Pastoral Redaction.
 //!
 //! Normative References:
-//! - SPEC-001 `TC-KRX-019` & `TC-KRX-027`
+//! - SPEC-001 `TC-KRX-019`, `TC-KRX-027`, `TC-KRX-028`, `TC-KRX-029` & `TC-KRX-031`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
-use crate::domain::{RedactionMode, RedactionPlan, RedactionSegment};
-use crate::error::KeryxError;
-use crate::ui::theme::StudioThemeTokens;
-use egui::Ui;
-use egui_macview::{
-    MacButtonCell, MacCard, MacInputCell, MacPathComponent, MacPathControl, MacPopUpButton,
-    MacTableColumn, MacTableView, MacTheme, MacTimelineZone, MacTrimScrubber,
+use crate::config::ShortsConstraintsConfig;
+use crate::domain::{
+    RedactionMode, RedactionPlan, RedactionSegment, ShortHighlightCandidate, TextVideoLinker,
+    TranscriptSearchMatch, VideoCatalogEntry, VideoFilterStatus, VideoLibraryFilter,
 };
+use crate::error::KeryxError;
+use crate::services::WhisperTranscript;
+use crate::ui::theme::StudioThemeTokens;
+use crate::ui::transcript_selector_panel::render_transcript_selector_section;
+use crate::ui::video_library_panel::{
+    render_redaction_section, render_timeline_scrubber_section, render_video_library_section,
+};
+use egui::Ui;
+use egui_macview::MacTheme;
 use std::collections::BTreeSet;
 
-/// Step 1 State and Controller: Source media ingest, temporal trim boundaries, and pastoral redaction intervals.
+/// Step 1 State and Controller: Video library, source media ingest, bidirectional text-video selection, and pastoral redaction.
 #[derive(Debug, Clone)]
 pub struct StepIngestCut {
+    /// Video library catalog entries.
+    pub catalog: Vec<VideoCatalogEntry>,
+    /// Active multi-criteria video library filter.
+    pub library_filter: VideoLibraryFilter,
+    /// Selected row index in the filtered video catalog table.
+    pub selected_video_row: BTreeSet<usize>,
+    /// Currently loaded YouTube / media video ID.
+    pub active_video_id: String,
     /// Relative or absolute path to the sermon transcript markdown file.
     pub script_path: String,
     /// Path to the raw full-length video file.
@@ -31,6 +45,14 @@ pub struct StepIngestCut {
     pub duration_sec: f32,
     /// Temporal boundary where audio shifts from ClosedMic to OpenMic.
     pub zone_split_sec: f32,
+    /// Synchronized Whisper transcript for bidirectional video <-> text selection.
+    pub transcript: WhisperTranscript,
+    /// Search query inside the spoken sermon transcript.
+    pub transcript_search_query: String,
+    /// Selected segment indices in `transcript.segments`.
+    pub selected_transcript_segments: BTreeSet<usize>,
+    /// Key sermon fragment extracted from text selection awaiting or synced to Step 4.
+    pub pending_short_from_text: Option<ShortHighlightCandidate>,
     /// Intermediate pastoral censorship / privacy redaction intervals.
     pub redactions: Vec<RedactionSegment>,
     /// Selected row indices in the redaction table.
@@ -55,6 +77,10 @@ impl StepIngestCut {
         duration_sec: f32,
     ) -> Self {
         Self {
+            catalog: Vec::new(),
+            library_filter: VideoLibraryFilter::new(),
+            selected_video_row: BTreeSet::new(),
+            active_video_id: "YTXGTFGjgu0".to_string(),
             script_path: script_path.into(),
             video_path: video_path.into(),
             in_point_sec,
@@ -62,6 +88,13 @@ impl StepIngestCut {
             playhead_sec: in_point_sec,
             duration_sec,
             zone_split_sec: 0.0,
+            transcript: WhisperTranscript {
+                language: "nl".to_string(),
+                segments: Vec::new(),
+            },
+            transcript_search_query: String::new(),
+            selected_transcript_segments: BTreeSet::new(),
+            pending_short_from_text: None,
             redactions: Vec::new(),
             selected_redaction_row: BTreeSet::new(),
             draft_redact_start_sec: String::new(),
@@ -69,6 +102,147 @@ impl StepIngestCut {
             draft_redact_mode_idx: 0,
             draft_redact_reason: String::new(),
         }
+    }
+
+    /// Returns the filtered and chronologically sorted video catalog.
+    pub fn filtered_catalog(&self) -> Vec<VideoCatalogEntry> {
+        self.library_filter.apply(&self.catalog)
+    }
+
+    /// Sets the workflow status filter on the video library.
+    pub fn set_status_filter(&mut self, status: VideoFilterStatus) {
+        self.library_filter.status_filter = status;
+    }
+
+    /// Sets the text search query on the video library.
+    pub fn set_library_search_query(&mut self, query: impl Into<String>) {
+        self.library_filter.search_query = query.into();
+    }
+
+    /// Loads a video entry from `catalog` by its `video_id` into Step 1 state.
+    pub fn load_video_by_id(&mut self, video_id: &str) -> Option<VideoCatalogEntry> {
+        let entry = self
+            .catalog
+            .iter()
+            .find(|e| e.video_id == video_id)?
+            .clone();
+        self.active_video_id = entry.video_id.clone();
+        self.video_path = entry.video_path.clone();
+        self.script_path = entry.script_path.clone();
+        self.duration_sec = entry.duration_sec as f32;
+        self.in_point_sec = entry.in_point_sec as f32;
+        self.out_point_sec = entry.out_point_sec as f32;
+        self.playhead_sec = entry.in_point_sec as f32;
+        self.zone_split_sec = entry.zone_split_sec as f32;
+        self.transcript = entry.transcript.clone();
+        self.redactions = entry.redactions.clone();
+        self.selected_transcript_segments.clear();
+        self.selected_redaction_row.clear();
+        Some(entry)
+    }
+
+    /// Sets the search query for filtering the spoken sermon transcript.
+    pub fn set_transcript_search_query(&mut self, query: impl Into<String>) {
+        self.transcript_search_query = query.into();
+    }
+
+    /// Returns all transcript segments matching `transcript_search_query`.
+    pub fn filtered_transcript_matches(&self) -> Vec<TranscriptSearchMatch> {
+        TextVideoLinker::search_text(&self.transcript, &self.transcript_search_query)
+    }
+
+    /// Selects one or more transcript segment indices and jumps `playhead_sec` to the selection start.
+    pub fn select_transcript_segments(&mut self, indices: BTreeSet<usize>) {
+        self.selected_transcript_segments = indices;
+        if let Ok((start_sec, _)) = TextVideoLinker::snap_in_out_to_selection(
+            &self.transcript,
+            &self.selected_transcript_segments,
+        ) {
+            self.playhead_sec = start_sec as f32;
+        }
+    }
+
+    /// Synchronizes transcript selection to the segment at the current `playhead_sec`.
+    pub fn sync_transcript_to_playhead(&mut self) {
+        if let Some(idx) =
+            TextVideoLinker::segment_index_at_time(&self.transcript, self.playhead_sec as f64)
+        {
+            self.selected_transcript_segments.clear();
+            self.selected_transcript_segments.insert(idx);
+        }
+    }
+
+    /// Extracts a [`ShortHighlightCandidate`] (key sermon fragment) from the selected transcript lines.
+    pub fn extract_short_from_selected_text(
+        &mut self,
+    ) -> Result<ShortHighlightCandidate, KeryxError> {
+        let tokens = StudioThemeTokens::default();
+        let constraints = ShortsConstraintsConfig::default();
+        let candidate = TextVideoLinker::extract_short_from_text_selection(
+            &self.transcript,
+            &self.selected_transcript_segments,
+            None,
+            &constraints,
+            tokens.default_srt_max_chars,
+        )?;
+        self.pending_short_from_text = Some(candidate.clone());
+        Ok(candidate)
+    }
+
+    /// Creates a pastoral [`RedactionSegment`] directly from the selected transcript lines.
+    pub fn redact_selected_text(
+        &mut self,
+        mode: RedactionMode,
+        reason: impl Into<String>,
+    ) -> Result<(), KeryxError> {
+        let seg = TextVideoLinker::redaction_from_text_selection(
+            &self.transcript,
+            &self.selected_transcript_segments,
+            mode,
+            reason,
+        )?;
+        self.add_redaction(
+            seg.start_sec as f32,
+            seg.end_sec as f32,
+            seg.mode,
+            seg.reason,
+        )
+    }
+
+    /// Snaps `in_point_sec` to the start timestamp of the selected transcript sentence.
+    pub fn snap_in_point_to_selected_text(&mut self) -> Result<f32, KeryxError> {
+        let (start_sec, _) = TextVideoLinker::snap_in_out_to_selection(
+            &self.transcript,
+            &self.selected_transcript_segments,
+        )?;
+        let candidate_in = start_sec as f32;
+        if candidate_in >= self.out_point_sec {
+            return Err(KeryxError::Validation(format!(
+                "In-punt ({candidate_in:.1}s) moet vóór Uit-punt ({:.1}s) liggen",
+                self.out_point_sec
+            )));
+        }
+        self.in_point_sec = candidate_in;
+        self.playhead_sec = self.in_point_sec;
+        Ok(self.in_point_sec)
+    }
+
+    /// Snaps `out_point_sec` to the end timestamp of the selected transcript sentence.
+    pub fn snap_out_point_to_selected_text(&mut self) -> Result<f32, KeryxError> {
+        let (_, end_sec) = TextVideoLinker::snap_in_out_to_selection(
+            &self.transcript,
+            &self.selected_transcript_segments,
+        )?;
+        let candidate_out = end_sec as f32;
+        if candidate_out <= self.in_point_sec {
+            return Err(KeryxError::Validation(format!(
+                "Uit-punt ({candidate_out:.1}s) moet ná In-punt ({:.1}s) liggen",
+                self.in_point_sec
+            )));
+        }
+        self.out_point_sec = candidate_out;
+        self.playhead_sec = self.out_point_sec;
+        Ok(self.out_point_sec)
     }
 
     /// Updates the in-point boundary in seconds.
@@ -89,10 +263,20 @@ impl StepIngestCut {
         mode: RedactionMode,
         reason: impl Into<String>,
     ) -> Result<(), KeryxError> {
-        let mut candidate = self.redactions.clone();
+        let s64 = start_sec as f64;
+        let e64 = end_sec as f64;
+        let mut candidate: Vec<RedactionSegment> = self
+            .redactions
+            .iter()
+            .filter(|seg| {
+                (seg.start_sec - s64).abs() > f64::EPSILON
+                    || (seg.end_sec - e64).abs() > f64::EPSILON
+            })
+            .cloned()
+            .collect();
         candidate.push(RedactionSegment {
-            start_sec: start_sec as f64,
-            end_sec: end_sec as f64,
+            start_sec: s64,
+            end_sec: e64,
             mode,
             reason: reason.into(),
         });
@@ -121,195 +305,14 @@ impl StepIngestCut {
         )
     }
 
-    /// Renders the Ingest, Cut, and Pastoral Redaction control interface.
+    /// Renders Step 1: Video Library, Timeline Scrubber, Interactive Text <-> Video Selector, and Pastoral Redaction.
     pub fn show(&mut self, ui: &mut Ui, theme: &MacTheme, tokens: &StudioThemeTokens) {
-        ui.label(
-            egui::RichText::new("Stap 1: Bronbestanden, Tijdsgrenzen & Pastorale Censuur")
-                .strong()
-                .color(theme.label()),
-        );
-
-        ui.add_space(tokens.row_spacing);
-
-        ui.label(
-            egui::RichText::new("Gekoppeld Preekscript (.md):").color(theme.secondary_label()),
-        );
-        let script_comp = [MacPathComponent::file(&self.script_path)];
-        MacPathControl::new("script_path_ctrl", &script_comp)
-            .theme(theme)
-            .show(ui);
-
-        ui.add_space(tokens.row_spacing);
-
-        ui.label(egui::RichText::new("Bronvideo Bestand (.mp4):").color(theme.secondary_label()));
-        let video_comp = [MacPathComponent::file(&self.video_path)];
-        MacPathControl::new("video_path_ctrl", &video_comp)
-            .theme(theme)
-            .show(ui);
-
+        render_video_library_section(self, ui, theme, tokens);
         ui.add_space(tokens.panel_padding);
-
-        ui.label(
-            egui::RichText::new("Tijdlijn, Audio-Zones & Gecensureerde Tijdvakken:")
-                .strong()
-                .color(theme.label()),
-        );
-
-        let mut in_sec = self.in_point_sec as f64;
-        let mut out_sec = self.out_point_sec as f64;
-        let mut playhead_sec = self.playhead_sec as f64;
-        let total_dur = self.duration_sec as f64;
-
-        let split_sec = if self.zone_split_sec > 0.0 {
-            self.zone_split_sec as f64
-        } else {
-            total_dur * 0.5
-        };
-
-        let mut zones = vec![
-            MacTimelineZone::new(0.0, split_sec, "Zone A: ClosedMic"),
-            MacTimelineZone::new(split_sec, total_dur, "Zone B: OpenMic"),
-        ];
-        for seg in &self.redactions {
-            zones.push(MacTimelineZone::new(
-                seg.start_sec,
-                seg.end_sec,
-                seg.mode.label_nl(),
-            ));
-        }
-
-        MacTrimScrubber::new(
-            "ingest_trim_scrubber",
-            total_dur,
-            &mut in_sec,
-            &mut out_sec,
-            &mut playhead_sec,
-        )
-        .waveform(&tokens.sample_waveform)
-        .zones(&zones)
-        .height(tokens.scrubber_height)
-        .theme(theme)
-        .show(ui);
-
-        self.in_point_sec = in_sec as f32;
-        self.out_point_sec = out_sec as f32;
-        self.playhead_sec = playhead_sec as f32;
-
-        ui.add_space(tokens.row_spacing);
-
-        let summary_text = format!(
-            "In: {:.1}s  |  Uit: {:.1}s  |  Geknipte Duur: {:.1}s  |  Censuur-blokken: {}",
-            self.in_point_sec,
-            self.out_point_sec,
-            self.out_point_sec - self.in_point_sec,
-            self.redactions.len()
-        );
-        MacCard::new()
-            .theme(theme)
-            .show_content(ui, |card_ui, _style| {
-                card_ui.label(egui::RichText::new(summary_text).color(theme.label()));
-            });
-
+        render_timeline_scrubber_section(self, ui, theme, tokens);
         ui.add_space(tokens.panel_padding);
-
-        self.render_redaction_section(ui, theme, tokens);
-    }
-
-    fn render_redaction_section(
-        &mut self,
-        ui: &mut Ui,
-        theme: &MacTheme,
-        tokens: &StudioThemeTokens,
-    ) {
-        ui.label(
-            egui::RichText::new(
-                "Pastorale Censuur & Privacy-Redactie (Pre-Publicatie Video, Audio & Tekst):",
-            )
-            .strong()
-            .color(theme.label()),
-        );
-        ui.add_space(tokens.row_spacing);
-
-        let cols = [
-            MacTableColumn::new("Start (s)", tokens.inspector_initial_width * 0.5),
-            MacTableColumn::new("Eind (s)", tokens.inspector_initial_width * 0.5),
-            MacTableColumn::new("Actie", tokens.inspector_initial_width * 0.5),
-            MacTableColumn::new("Reden", tokens.inspector_initial_width),
-        ];
-        let row_count = self.redactions.len();
-        MacTableView::new(
-            "pastoral_redactions_table",
-            &cols,
-            row_count,
-            &mut self.selected_redaction_row,
-        )
-        .row_height(tokens.table_row_height)
-        .theme(theme)
-        .show(ui, |cell_ui, row, col| {
-            if let Some(seg) = self.redactions.get(row) {
-                let txt = match col {
-                    0 => format!("{:.1}s", seg.start_sec),
-                    1 => format!("{:.1}s", seg.end_sec),
-                    2 => seg.mode.label_nl().to_string(),
-                    _ => seg.reason.clone(),
-                };
-                cell_ui.label(egui::RichText::new(txt).color(theme.label()));
-            }
-        });
-
-        ui.add_space(tokens.row_spacing);
-
-        ui.horizontal(|row_ui| {
-            MacInputCell::new("redact_start_input", &mut self.draft_redact_start_sec)
-                .placeholder("Start (s)")
-                .width(tokens.short_preview_width * 0.5)
-                .theme(theme)
-                .show(row_ui);
-            MacInputCell::new("redact_end_input", &mut self.draft_redact_end_sec)
-                .placeholder("Eind (s)")
-                .width(tokens.short_preview_width * 0.5)
-                .theme(theme)
-                .show(row_ui);
-
-            let modes = ["Wegknippen (Cut)", "Dempen (Mute)"];
-            let mut mode_idx = self.draft_redact_mode_idx;
-            MacPopUpButton::new(&mut mode_idx, &modes)
-                .theme(theme)
-                .show(row_ui);
-            self.draft_redact_mode_idx = mode_idx;
-
-            MacInputCell::new("redact_reason_input", &mut self.draft_redact_reason)
-                .placeholder("Reden (bijv. persoonlijke voorbede / Q&A naam)")
-                .width(tokens.short_preview_width)
-                .theme(theme)
-                .show(row_ui);
-        });
-
-        ui.add_space(tokens.row_spacing);
-
-        ui.horizontal(|btn_ui| {
-            let add_btn = MacButtonCell::new("Voeg Censuur-interval Toe").theme(theme);
-            if btn_ui.add(add_btn).clicked() {
-                if let (Ok(s), Ok(e)) = (
-                    self.draft_redact_start_sec.trim().parse::<f32>(),
-                    self.draft_redact_end_sec.trim().parse::<f32>(),
-                ) {
-                    let mode = if self.draft_redact_mode_idx == 0 {
-                        RedactionMode::SpliceCut
-                    } else {
-                        RedactionMode::MuteAudio
-                    };
-                    let _ = self.add_redaction(s, e, mode, self.draft_redact_reason.clone());
-                }
-            }
-
-            if let Some(&sel_idx) = self.selected_redaction_row.iter().next() {
-                let del_btn = MacButtonCell::new("Verwijder Geselecteerd Interval").theme(theme);
-                if btn_ui.add(del_btn).clicked() {
-                    self.remove_redaction(sel_idx);
-                    self.selected_redaction_row.clear();
-                }
-            }
-        });
+        render_transcript_selector_section(self, ui, theme, tokens);
+        ui.add_space(tokens.panel_padding);
+        render_redaction_section(self, ui, theme, tokens);
     }
 }

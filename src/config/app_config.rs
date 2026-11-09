@@ -151,6 +151,19 @@ pub struct ShortsConstraintsConfig {
     pub audio_bitrate_kbps: u32,
 }
 
+impl Default for ShortsConstraintsConfig {
+    fn default() -> Self {
+        Self {
+            target_min_seconds: 60.0,
+            target_optimal_max_seconds: 90.0,
+            instagram_reel_recommended_max_seconds: 90.0,
+            youtube_short_hard_max_seconds: 180.0,
+            video_crf: 21,
+            audio_bitrate_kbps: 192,
+        }
+    }
+}
+
 /// YouTube OAuth 2.0 configuration and upload limits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct YouTubeOAuthConfig {

@@ -4,36 +4,23 @@
 //! - SPEC-001 `TC-KRX-018` .. `TC-KRX-022`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, AppKit Invariants)
 
+use crate::domain::ShortHighlightCandidate;
+use crate::error::KeryxError;
 use crate::ui::inspector_panel::{render_inspector_panel, InspectorParams};
-use crate::ui::sidebar_panel::{render_sidebar_panel, render_top_chrome};
+pub use crate::ui::sidebar_panel::format_tracked_small_caps;
+use crate::ui::sidebar_panel::{
+    render_center_canvas_and_footer, render_sidebar_panel, render_top_chrome,
+};
 use crate::ui::step_audio_zones::StepAudioZones;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
 use crate::ui::theme::StudioThemeTokens;
-use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect};
+use egui::{Align, Layout};
 use egui_macview::{
     theme::{MacAppearance, MacTheme, WindowControlsStyle},
-    MacCanvasFooter, MacCommandPalette, MacScrollView, MacSplitOrientation, MacSplitView,
-    MacToastManager, NSMenu, NSUndoManager,
+    MacCommandPalette, MacSplitOrientation, MacSplitView, MacToastManager, NSMenu, NSUndoManager,
 };
-
-/// Formats uppercase section headers with optical tracking without intermediate allocations.
-pub fn format_tracked_small_caps(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 3);
-    for (wi, word) in text.split_whitespace().enumerate() {
-        if wi > 0 {
-            out.push_str("   ");
-        }
-        for (ci, ch) in word.chars().enumerate() {
-            if ci > 0 {
-                out.push('\u{2009}');
-            }
-            out.extend(ch.to_uppercase());
-        }
-    }
-    out
-}
 
 /// Active workflow step or studio view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +152,49 @@ impl StudioShell {
         self.undo_manager.redo(&mut self.active_tab);
     }
 
+    /// Selects a video from the Step 1 library by `video_id` and synchronizes all studio steps.
+    pub fn select_video_by_id(&mut self, video_id: &str) {
+        if let Some(entry) = self.step_ingest.load_video_by_id(video_id) {
+            self.step_audio.zone_split_sec = entry.zone_split_sec as f32;
+            self.step_text.youtube_title = format!(
+                "{} | {} — {}",
+                entry.bible_reference, entry.title, entry.speaker
+            );
+            self.step_shorts.shorts_titles = entry.short_titles.clone();
+            self.step_shorts.selected_short_idx = 0;
+        }
+    }
+
+    /// Formats the active sermon metadata summary for the right-hand Inspector pane.
+    pub fn active_sermon_details(&self) -> String {
+        match self
+            .step_ingest
+            .catalog
+            .iter()
+            .find(|e| e.video_id == self.step_ingest.active_video_id)
+        {
+            Some(e) => format!(
+                "Datum: {}\nSpreker: {}\nTekst: {}\nBron: {}",
+                e.service_date,
+                e.speaker,
+                e.title_and_scripture(),
+                e.video_id
+            ),
+            None => format!("Bron: {}", self.step_ingest.active_video_id),
+        }
+    }
+
+    /// Extracts a key sermon fragment Short from the selected text in Step 1, populates Step 4, and switches to `ShortsStudio`.
+    pub fn extract_short_from_selected_text(
+        &mut self,
+    ) -> Result<ShortHighlightCandidate, KeryxError> {
+        let candidate = self.step_ingest.extract_short_from_selected_text()?;
+        let _ = self.step_ingest.pending_short_from_text.take();
+        self.step_shorts.apply_short_candidate(&candidate);
+        self.set_active_tab(StudioTab::ShortsStudio);
+        Ok(candidate)
+    }
+
     /// Returns the exact AppKit 24pt budget for the canvas footer.
     pub fn canvas_footer_height(&self) -> f32 {
         self.tokens.canvas_footer_height
@@ -224,12 +254,14 @@ impl StudioShell {
         let service_status = self.service_status.clone();
         let zoom_factor = self.zoom_factor;
 
+        let prev_video_id = self.step_ingest.active_video_id.clone();
         let inspector_params = InspectorParams {
             gate1_approved: self.step_audio.gate1_approved,
             gate2_approved: self.step_text.gate2_approved,
             gate3_approved: self.step_shorts.gate3_approved,
             can_undo: self.undo_manager.can_undo(),
             can_redo: self.undo_manager.can_redo(),
+            sermon_details: self.active_sermon_details(),
         };
 
         let step_ingest = &mut self.step_ingest;
@@ -274,65 +306,18 @@ impl StudioShell {
                 .show(
                     body_ui,
                     |center_ui| {
-                        let avail_rect = center_ui.available_rect_before_wrap();
-                        center_ui.painter_at(avail_rect).rect_filled(
-                            avail_rect,
-                            CornerRadius::ZERO,
-                            theme.control_background(),
+                        render_center_canvas_and_footer(
+                            center_ui,
+                            &theme,
+                            &tokens,
+                            active_tab,
+                            tab_name,
+                            zoom_factor,
+                            step_ingest,
+                            step_audio,
+                            step_text,
+                            step_shorts,
                         );
-
-                        let footer_h = tokens.canvas_footer_height;
-                        let scroll_h = avail_rect.height() - footer_h;
-                        let scroll_rect =
-                            Rect::from_min_size(avail_rect.min, vec2(avail_rect.width(), scroll_h));
-
-                        let mut step_ui = center_ui.new_child(
-                            egui::UiBuilder::new()
-                                .id_salt("studio_step_canvas")
-                                .max_rect(scroll_rect)
-                                .layout(Layout::top_down(Align::Min)),
-                        );
-
-                        MacScrollView::new("studio_center_scroll")
-                            .theme(&theme)
-                            .vertical(true)
-                            .horizontal(false)
-                            .max_height(scroll_h)
-                            .max_width(avail_rect.width())
-                            .show(&mut step_ui, |scroll_ui| {
-                                scroll_ui.add_space(tokens.panel_padding);
-                                match active_tab {
-                                    StudioTab::IngestCut => {
-                                        step_ingest.show(scroll_ui, &theme, &tokens);
-                                    }
-                                    StudioTab::AudioZones => {
-                                        step_audio.show(scroll_ui, &theme, &tokens);
-                                    }
-                                    StudioTab::TextMetadata => {
-                                        step_text.show(scroll_ui, &theme, &tokens);
-                                    }
-                                    StudioTab::ShortsStudio => {
-                                        step_shorts.show(scroll_ui, &theme, &tokens);
-                                    }
-                                }
-                                scroll_ui.add_space(tokens.panel_padding);
-                            });
-
-                        let footer_rect = Rect::from_min_size(
-                            pos2(avail_rect.min.x, avail_rect.max.y - footer_h),
-                            vec2(avail_rect.width(), footer_h),
-                        );
-                        let mut footer_ui = center_ui.new_child(
-                            egui::UiBuilder::new()
-                                .id_salt("studio_canvas_footer_ui")
-                                .max_rect(footer_rect)
-                                .layout(Layout::left_to_right(Align::Center)),
-                        );
-
-                        let breadcrumbs = ["Keryx Studio", tab_name];
-                        MacCanvasFooter::new(&breadcrumbs, None, zoom_factor)
-                            .theme(&theme)
-                            .show(&mut footer_ui, footer_rect.width());
                     },
                     |inspector_ui| {
                         render_inspector_panel(
@@ -348,6 +333,14 @@ impl StudioShell {
             },
         );
 
+        if self.step_ingest.active_video_id != prev_video_id {
+            let vid = self.step_ingest.active_video_id.clone();
+            self.select_video_by_id(&vid);
+        }
+        if let Some(candidate) = self.step_ingest.pending_short_from_text.take() {
+            self.step_shorts.apply_short_candidate(&candidate);
+            tab_to_switch = Some(StudioTab::ShortsStudio);
+        }
         if let Some(new_tab) = tab_to_switch {
             self.set_active_tab(new_tab);
         }

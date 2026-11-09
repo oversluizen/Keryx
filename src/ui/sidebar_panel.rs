@@ -4,12 +4,34 @@
 //! - SPEC-001 `TC-KRX-018`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
-use crate::ui::studio_shell::{format_tracked_small_caps, StudioShell, StudioTab};
+use crate::ui::step_audio_zones::StepAudioZones;
+use crate::ui::step_ingest_cut::StepIngestCut;
+use crate::ui::step_shorts_studio::StepShortsStudio;
+use crate::ui::step_text_metadata::StepTextMetadata;
+use crate::ui::studio_shell::{StudioShell, StudioTab};
 use crate::ui::theme::StudioThemeTokens;
 use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect, Stroke, StrokeKind};
 use egui_macview::{
-    theme::MacAppearance, MacMenuBar, MacOutlineView, MacSegmentedControl, MacTheme, MacToolbar,
+    theme::MacAppearance, MacCanvasFooter, MacMenuBar, MacOutlineView, MacScrollView,
+    MacSegmentedControl, MacTheme, MacToolbar,
 };
+
+/// Formats uppercase section headers with optical tracking without intermediate allocations.
+pub fn format_tracked_small_caps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for (wi, word) in text.split_whitespace().enumerate() {
+        if wi > 0 {
+            out.push_str("   ");
+        }
+        for (ci, ch) in word.chars().enumerate() {
+            if ci > 0 {
+                out.push('\u{2009}');
+            }
+            out.extend(ch.to_uppercase());
+        }
+    }
+    out
+}
 
 /// Renders the outer window background, compact toolbar, menu bar, and command palette shortcuts.
 pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: Rect) -> Rect {
@@ -185,4 +207,78 @@ pub fn render_sidebar_panel(
                 }
             }
         });
+}
+
+/// Renders the center scrollable step canvas and the 24pt AppKit canvas footer.
+#[allow(clippy::too_many_arguments)]
+pub fn render_center_canvas_and_footer(
+    center_ui: &mut egui::Ui,
+    theme: &MacTheme,
+    tokens: &StudioThemeTokens,
+    active_tab: StudioTab,
+    tab_name: &str,
+    zoom_factor: f32,
+    step_ingest: &mut StepIngestCut,
+    step_audio: &mut StepAudioZones,
+    step_text: &mut StepTextMetadata,
+    step_shorts: &mut StepShortsStudio,
+) {
+    let avail_rect = center_ui.available_rect_before_wrap();
+    center_ui.painter_at(avail_rect).rect_filled(
+        avail_rect,
+        CornerRadius::ZERO,
+        theme.control_background(),
+    );
+
+    let footer_h = tokens.canvas_footer_height;
+    let scroll_h = avail_rect.height() - footer_h;
+    let scroll_rect = Rect::from_min_size(avail_rect.min, vec2(avail_rect.width(), scroll_h));
+
+    let mut step_ui = center_ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("studio_step_canvas")
+            .max_rect(scroll_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+
+    MacScrollView::new("studio_center_scroll")
+        .theme(theme)
+        .vertical(true)
+        .horizontal(false)
+        .max_height(scroll_h)
+        .max_width(avail_rect.width())
+        .show(&mut step_ui, |scroll_ui| {
+            scroll_ui.add_space(tokens.panel_padding);
+            match active_tab {
+                StudioTab::IngestCut => {
+                    step_ingest.show(scroll_ui, theme, tokens);
+                }
+                StudioTab::AudioZones => {
+                    step_audio.show(scroll_ui, theme, tokens);
+                }
+                StudioTab::TextMetadata => {
+                    step_text.show(scroll_ui, theme, tokens);
+                }
+                StudioTab::ShortsStudio => {
+                    step_shorts.show(scroll_ui, theme, tokens);
+                }
+            }
+            scroll_ui.add_space(tokens.panel_padding);
+        });
+
+    let footer_rect = Rect::from_min_size(
+        pos2(avail_rect.min.x, avail_rect.max.y - footer_h),
+        vec2(avail_rect.width(), footer_h),
+    );
+    let mut footer_ui = center_ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("studio_canvas_footer_ui")
+            .max_rect(footer_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+
+    let breadcrumbs = ["Keryx Studio", tab_name];
+    MacCanvasFooter::new(&breadcrumbs, None, zoom_factor)
+        .theme(theme)
+        .show(&mut footer_ui, footer_rect.width());
 }

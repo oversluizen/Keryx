@@ -6,15 +6,17 @@ use approx::assert_relative_eq;
 use keryx::config::{ChurchProfile, KeryxConfig, YouTubeOAuthConfig};
 use keryx::domain::{
     AudioZoneDetector, AudioZoneKind, ChapterItem, KeryxWorkflow, KeryxWorkflowState,
-    MetadataBuilder, QaExchange, RedactionMode, RedactionPlan, RedactionSegment, ShortsCompositor,
-    SpokenSermonFormatter, TranscriptSection,
+    MetadataBuilder, QaExchange, RedactionMode, RedactionPlan, RedactionSegment,
+    ShortDurationFitness, ShortsCompositor, SpokenSermonFormatter, TextVideoLinker,
+    TranscriptSection, VideoCatalogEntry, VideoFilterStatus, VideoLibraryFilter,
+    VideoWorkflowStatus,
 };
 use keryx::error::KeryxError;
 use keryx::services::{WhisperSegment, WhisperTranscript, WhisperWord, YouTubeServiceTrait};
 use keryx::storage::KeryxRepository;
 use proptest::prelude::*;
 use rstest::rstest;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 mockall::mock! {
@@ -853,4 +855,305 @@ fn test_tc_krx_023_redaction_mid_segment_split_and_timestamp_rebasing() {
     assert_relative_eq!(rebased.segments[0].end, 19.0);
     assert_relative_eq!(rebased.segments[1].start, 21.0);
     assert_relative_eq!(rebased.segments[1].end, 25.0);
+}
+
+// ============================================================================
+// TC-KRX-028: Video Library Overview & Multi-Criteria Selection Filters
+// ============================================================================
+
+#[test]
+fn test_tc_krx_028_video_library_filtering_sorting_and_repository_sync() {
+    let entries = vec![
+        VideoCatalogEntry::new(
+            "YTXGTFGjgu0",
+            "2026-11-01",
+            "Cherem en de Ban in het Oude Testament",
+            "Jozua 6:1-21",
+            "Ds. Jaco Oversluizen",
+            "Jozua",
+            2595.0,
+            120.0,
+            2480.0,
+            1890.0,
+            VideoWorkflowStatus::InReview,
+            "D:\\Video\\YTXGTFGjgu0_raw.mp4",
+            "04 Inner World/My Life/Topics/Homiletiek/Preken/2026-11-01-jozua-6.md",
+        ),
+        VideoCatalogEntry::new(
+            "kL9xP2mQvR4",
+            "2026-11-08",
+            "Achan en het Verborgen Zondeblok",
+            "Jozua 7:1-26",
+            "Ds. Jaco Oversluizen",
+            "Jozua",
+            2740.0,
+            95.0,
+            2620.0,
+            310.0,
+            VideoWorkflowStatus::NewRaw,
+            "D:\\Video\\kL9xP2mQvR4_raw.mp4",
+            "04 Inner World/My Life/Topics/Homiletiek/Preken/2026-11-08-jozua-7.md",
+        ),
+        VideoCatalogEntry::new(
+            "mB3zW8nTxQ1",
+            "2026-10-25",
+            "De Bevelhebber van het Leger van de HEER",
+            "Jozua 5:13-15",
+            "Gastspreker Ds. P. de Vries",
+            "Jozua",
+            2410.0,
+            60.0,
+            2340.0,
+            240.0,
+            VideoWorkflowStatus::Published,
+            "D:\\Video\\mB3zW8nTxQ1_raw.mp4",
+            "04 Inner World/My Life/Topics/Homiletiek/Preken/2026-10-25-jozua-5.md",
+        ),
+    ];
+
+    // 1. Default filter: All statuses, chronological descending (newest 2026-11-08 first)
+    let mut filter = VideoLibraryFilter::new();
+    let all_sorted = filter.apply(&entries);
+    assert_eq!(all_sorted.len(), 3);
+    assert_eq!(all_sorted[0].video_id, "kL9xP2mQvR4");
+    assert_eq!(all_sorted[1].video_id, "YTXGTFGjgu0");
+    assert_eq!(all_sorted[2].video_id, "mB3zW8nTxQ1");
+    assert_eq!(all_sorted[1].formatted_duration(), "43:15");
+
+    // 2. Status filter: NewRaw only
+    filter.status_filter = VideoFilterStatus::NewRaw;
+    let new_only = filter.apply(&entries);
+    assert_eq!(new_only.len(), 1);
+    assert_eq!(new_only[0].video_id, "kL9xP2mQvR4");
+
+    // 3. Text search query (case-insensitive across title, scripture, speaker, ID)
+    filter.status_filter = VideoFilterStatus::All;
+    filter.search_query = "jozua 6".to_string();
+    let by_scripture = filter.apply(&entries);
+    assert_eq!(by_scripture.len(), 1);
+    assert_eq!(by_scripture[0].video_id, "YTXGTFGjgu0");
+
+    filter.search_query = "vries".to_string();
+    let by_speaker_query = filter.apply(&entries);
+    assert_eq!(by_speaker_query.len(), 1);
+    assert_eq!(by_speaker_query[0].video_id, "mB3zW8nTxQ1");
+
+    filter.search_query = "kl9xp2mqvr4".to_string();
+    let by_id = filter.apply(&entries);
+    assert_eq!(by_id.len(), 1);
+    assert_eq!(by_id[0].video_id, "kL9xP2mQvR4");
+
+    // 4. Combined Speaker filter + Status filter
+    filter.search_query.clear();
+    filter.speaker_filter = Some("Jaco Oversluizen".to_string());
+    let jaco_videos = filter.apply(&entries);
+    assert_eq!(jaco_videos.len(), 2);
+
+    filter.status_filter = VideoFilterStatus::InReview;
+    let jaco_in_review = filter.apply(&entries);
+    assert_eq!(jaco_in_review.len(), 1);
+    assert_eq!(jaco_in_review[0].video_id, "YTXGTFGjgu0");
+
+    // 5. Synchronization with KeryxRepository SQLite storage
+    let repo = KeryxRepository::open_in_memory().unwrap();
+    repo.migrate().unwrap();
+    for entry in &entries {
+        repo.upsert_video_catalog_entry(entry).unwrap();
+    }
+    let loaded = repo.list_video_catalog_entries().unwrap();
+    assert_eq!(loaded.len(), 3);
+    assert!(loaded.iter().any(|e| e.video_id == "YTXGTFGjgu0"
+        && e.bible_reference == "Jozua 6:1-21"
+        && e.status == VideoWorkflowStatus::InReview));
+}
+
+// ============================================================================
+// TC-KRX-029: Bidirectional Video <-> Text Linker & Text-Driven Fragment Selection
+// ============================================================================
+
+#[test]
+fn test_tc_krx_029_bidirectional_text_video_linker_and_fragment_extraction() {
+    let config = KeryxConfig::load_from_path(Path::new("config/keryx_config.json")).unwrap();
+    let transcript = WhisperTranscript {
+        language: "nl".to_string(),
+        segments: vec![
+            WhisperSegment {
+                id: 1,
+                start: 120.0,
+                end: 145.0,
+                text: "Gemeente, vandaag openen wij het boek Jozua bij hoofdstuk zes.".to_string(),
+                words: vec![
+                    WhisperWord {
+                        word: "Gemeente,".to_string(),
+                        start: 120.0,
+                        end: 121.2,
+                    },
+                    WhisperWord {
+                        word: "vandaag".to_string(),
+                        start: 121.3,
+                        end: 122.0,
+                    },
+                ],
+            },
+            WhisperSegment {
+                id: 2,
+                start: 840.0,
+                end: 875.0,
+                text: "Bij geen van beide! Ik ben de bevelhebber van het leger van de HEER."
+                    .to_string(),
+                words: vec![
+                    WhisperWord {
+                        word: "Bij".to_string(),
+                        start: 840.0,
+                        end: 840.5,
+                    },
+                    WhisperWord {
+                        word: "geen".to_string(),
+                        start: 840.6,
+                        end: 841.1,
+                    },
+                    WhisperWord {
+                        word: "van".to_string(),
+                        start: 841.2,
+                        end: 841.6,
+                    },
+                    WhisperWord {
+                        word: "beide!".to_string(),
+                        start: 841.7,
+                        end: 842.8,
+                    },
+                ],
+            },
+            WhisperSegment {
+                id: 3,
+                start: 875.5,
+                end: 912.0,
+                text:
+                    "God kiest geen partij in onze menselijke conflicten, Hij vraagt onze overgave."
+                        .to_string(),
+                words: Vec::new(),
+            },
+            WhisperSegment {
+                id: 4,
+                start: 1920.0,
+                end: 1965.0,
+                text:
+                    "Persoonlijke vraag van broeder Jan over zijn zieke buurman in het ziekenhuis."
+                        .to_string(),
+                words: Vec::new(),
+            },
+        ],
+    };
+
+    // 1. Time -> Text resolution (including micro-pause between words & touching segment boundaries)
+    assert_eq!(
+        TextVideoLinker::segment_index_at_time(&transcript, 850.0),
+        Some(1)
+    );
+    let active_word = TextVideoLinker::active_word_at_time(&transcript, 841.9).unwrap();
+    assert_eq!(active_word.word, "beide!");
+    // Micro-pause between "geen" (840.6..841.1) and "van" (841.2..841.6) resolves to latest started word "geen"
+    let pause_word = TextVideoLinker::active_word_at_time(&transcript, 841.15).unwrap();
+    assert_eq!(pause_word.word, "geen");
+    assert!(TextVideoLinker::active_word_at_time(&transcript, f64::NAN).is_none());
+
+    // Touching boundary & zero-duration segment edge cases
+    let touching_transcript = WhisperTranscript {
+        language: "nl".to_string(),
+        segments: vec![
+            WhisperSegment {
+                id: 1,
+                start: 100.0,
+                end: 200.0,
+                text: "Eerste deel".to_string(),
+                words: Vec::new(),
+            },
+            WhisperSegment {
+                id: 2,
+                start: 200.0,
+                end: 300.0,
+                text: "Tweede deel precies op grens".to_string(),
+                words: vec![WhisperWord {
+                    word: "Tweede".to_string(),
+                    start: 200.0,
+                    end: 200.0, // zero-duration word token
+                }],
+            },
+        ],
+    };
+    assert_eq!(
+        TextVideoLinker::segment_index_at_time(&touching_transcript, 200.0),
+        Some(1),
+        "At exact boundary 200.0s where seg[0] ends and seg[1] starts, segment 1 must be active"
+    );
+    assert_eq!(
+        TextVideoLinker::active_word_at_time(&touching_transcript, 200.0).map(|w| w.word.as_str()),
+        Some("Tweede")
+    );
+
+    // 2. Text Search -> Video Jump
+    let matches = TextVideoLinker::search_text(&transcript, "bevelhebber");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].segment_index, 1);
+    assert_relative_eq!(matches[0].start_sec, 840.0);
+    assert_relative_eq!(matches[0].end_sec, 875.0);
+
+    // 3. Text Selection -> Video Range & Key Sermon Fragment Short Extraction
+    let mut selected = BTreeSet::new();
+    selected.insert(1);
+    selected.insert(2);
+
+    let selection = TextVideoLinker::resolve_selection(&transcript, &selected, 32).unwrap();
+    assert_relative_eq!(selection.start_sec, 840.0);
+    assert_relative_eq!(selection.end_sec, 912.0);
+    assert_relative_eq!(selection.duration_sec, 72.0);
+    assert!(selection.combined_text.contains("Bij geen van beide!"));
+    assert!(selection.combined_text.contains("vraagt onze overgave."));
+    assert!(selection.srt_rows.len() >= 4);
+    assert_eq!(selection.srt_rows[0].0, "00:00:00,000");
+    // Consecutive wrapped SRT rows within a segment must have sequential non-identical timestamps
+    assert_ne!(selection.srt_rows[0].0, selection.srt_rows[1].0);
+    assert_eq!(selection.srt_rows[0].1, selection.srt_rows[1].0);
+
+    let short_candidate = TextVideoLinker::extract_short_from_text_selection(
+        &transcript,
+        &selected,
+        None,
+        &config.shorts_constraints,
+        32,
+    )
+    .unwrap();
+    assert_relative_eq!(short_candidate.start_sec, 840.0);
+    assert_relative_eq!(short_candidate.end_sec, 912.0);
+    assert_relative_eq!(short_candidate.duration_sec, 72.0);
+    assert_relative_eq!(short_candidate.midpoint_sec, 876.0);
+    // 72.0s is within [60.0..=90.0] -> Optimal!
+    assert_eq!(short_candidate.fitness, ShortDurationFitness::Optimal);
+    assert!(short_candidate.title.contains("Bij geen van beide!"));
+
+    // 4. 1-Click Pastoral Redaction directly from Text Selection
+    let mut redact_sel = BTreeSet::new();
+    redact_sel.insert(3);
+    let redaction_seg = TextVideoLinker::redaction_from_text_selection(
+        &transcript,
+        &redact_sel,
+        RedactionMode::SpliceCut,
+        "Geselecteerd in transcriptie",
+    )
+    .unwrap();
+    assert_relative_eq!(redaction_seg.start_sec, 1920.0);
+    assert_relative_eq!(redaction_seg.end_sec, 1965.0);
+    assert_eq!(redaction_seg.mode, RedactionMode::SpliceCut);
+
+    // 5. Snap In/Out points to Text Selection & reject empty/out-of-bounds selections
+    let (snap_in, snap_out) =
+        TextVideoLinker::snap_in_out_to_selection(&transcript, &selected).unwrap();
+    assert_relative_eq!(snap_in, 840.0);
+    assert_relative_eq!(snap_out, 912.0);
+
+    let empty_sel = BTreeSet::new();
+    assert!(TextVideoLinker::resolve_selection(&transcript, &empty_sel, 32).is_err());
+    let mut oob_sel = BTreeSet::new();
+    oob_sel.insert(99);
+    assert!(TextVideoLinker::resolve_selection(&transcript, &oob_sel, 32).is_err());
 }

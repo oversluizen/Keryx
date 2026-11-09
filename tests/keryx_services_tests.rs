@@ -7,12 +7,13 @@ use keryx::config::{ChurchProfile, KeryxConfig, YouTubeOAuthConfig};
 use keryx::domain::{ChapterItem, KeryxWorkflowState};
 use keryx::error::KeryxError;
 use keryx::services::{
-    ExternalToolKind, FfmpegServiceTrait, LlmServiceTrait, LoudnessSample, OAuthTokenRecord,
-    OllamaClient, OllamaProtocolBuilder, PipelineOrchestrator, PodcastEpisodeMeta,
-    PodcastFeedBuilder, PreflightVerifier, ProcessFfmpegRunner, PublishSchedule,
-    SermonAnalysisResult, SermonBoundaryProposal, ShortHighlightProposal, ShortSocialPost,
-    SocialPlatform, SocialsPublisher, WhisperSegment, WhisperServiceTrait, WhisperTranscript,
-    WhisperTranscriptService, WhisperWord, YouTubePayloadBuilder, YouTubeServiceTrait,
+    ExternalToolKind, FfmpegServiceTrait, LlmServiceTrait, LoudnessSample, MediaInspector,
+    OAuthTokenRecord, OllamaClient, OllamaProtocolBuilder, PipelineOrchestrator,
+    PodcastEpisodeMeta, PodcastFeedBuilder, PreflightVerifier, ProcessFfmpegRunner,
+    PublishSchedule, SermonAnalysisResult, SermonBoundaryProposal, ShortHighlightProposal,
+    ShortSocialPost, SocialPlatform, SocialsPublisher, WhisperSegment, WhisperServiceTrait,
+    WhisperTranscript, WhisperTranscriptService, WhisperWord, YouTubePayloadBuilder,
+    YouTubeServiceTrait,
 };
 use keryx::storage::KeryxRepository;
 use std::collections::HashMap;
@@ -590,4 +591,125 @@ fn test_tc_krx_026_zero_python_preflight_and_yt_dlp_updater() {
 
     let update_args = PreflightVerifier::build_yt_dlp_self_update_args();
     assert_eq!(update_args, vec!["-U".to_string()]);
+}
+
+// ============================================================================
+// TC-KRX-030: Live Media Inspector & Frame Preview Extraction
+// ============================================================================
+
+#[test]
+fn test_tc_krx_030_media_inspector_ffprobe_parser_and_frame_extraction() {
+    let input = Path::new("D:\\Video\\YTXGTFGjgu0_raw.mp4");
+
+    // 1. FFprobe JSON CLI argument builder
+    let probe_args = MediaInspector::build_ffprobe_json_args(input);
+    assert_eq!(probe_args[0], "-v");
+    assert_eq!(probe_args[1], "quiet");
+    assert!(probe_args.contains(&"-print_format".to_string()));
+    assert!(probe_args.contains(&"json".to_string()));
+    assert!(probe_args.contains(&"-show_format".to_string()));
+    assert!(probe_args.contains(&"-show_streams".to_string()));
+
+    // 2. FFprobe JSON output parser
+    let sample_probe_json = r#"{
+        "streams": [
+            {
+                "codec_type": "video",
+                "codec_name": "h264",
+                "width": 1920,
+                "height": 1080
+            },
+            {
+                "codec_type": "audio",
+                "codec_name": "aac",
+                "sample_rate": "48000"
+            }
+        ],
+        "format": {
+            "duration": "2595.420000"
+        }
+    }"#;
+
+    let meta = MediaInspector::parse_ffprobe_json(sample_probe_json)
+        .expect("Valid ffprobe JSON must parse cleanly");
+    assert_relative_eq!(meta.duration_seconds, 2595.42);
+    assert_eq!(meta.width, 1920);
+    assert_eq!(meta.height, 1080);
+    assert_eq!(meta.video_codec, "h264");
+    assert_eq!(meta.audio_codec, "aac");
+    assert_eq!(meta.sample_rate_hz, 48000);
+
+    // Reject malformed or zero-duration ffprobe payload
+    let invalid_probe_json = r#"{"streams": [], "format": {"duration": "0.0"}}"#;
+    assert!(MediaInspector::parse_ffprobe_json(invalid_probe_json).is_err());
+
+    // Fallback to stream duration when format.duration is absent
+    let stream_dur_json = r#"{
+        "streams": [
+            {
+                "codec_type": "video",
+                "codec_name": "h264",
+                "width": 1920,
+                "height": 1080,
+                "duration": "1845.25"
+            }
+        ]
+    }"#;
+    let stream_meta = MediaInspector::parse_ffprobe_json(stream_dur_json)
+        .expect("Stream-level duration fallback must parse cleanly");
+    assert_relative_eq!(stream_meta.duration_seconds, 1845.25);
+
+    // Reject negative or NaN playhead in execute_video_frame_extract
+    let frame_out = Path::new("D:\\Video\\frame_840.png");
+    assert!(MediaInspector::execute_video_frame_extract(
+        Path::new("ffmpeg"),
+        input,
+        -5.0,
+        frame_out
+    )
+    .is_err());
+    assert!(MediaInspector::execute_video_frame_extract(
+        Path::new("ffmpeg"),
+        input,
+        f64::NAN,
+        frame_out
+    )
+    .is_err());
+
+    // 3. Playhead frame extraction args
+    let frame_args = MediaInspector::build_video_frame_extract_args(input, 840.0, frame_out);
+    assert_eq!(frame_args[0], "-y");
+    assert_eq!(frame_args[1], "-ss");
+    assert_eq!(frame_args[2], "840.00");
+    assert!(frame_args.contains(&"-frames:v".to_string()));
+    assert!(frame_args.contains(&"1".to_string()));
+
+    // 4. Short midpoint 9:16 preview frame args
+    let profile = ChurchProfile::load_from_path(Path::new("config/church_profile.json")).unwrap();
+    let filter = keryx::domain::ShortsCompositor::build_stack_filter_complex(
+        &profile,
+        "input.mp4",
+        "logo.png",
+        "out",
+    );
+    let short_preview_out = Path::new("D:\\Video\\short_midpoint_preview.png");
+    let short_preview_args = MediaInspector::build_short_midpoint_preview_args(
+        input,
+        &filter,
+        840.0,
+        912.0,
+        short_preview_out,
+    )
+    .expect("Midpoint preview args must build");
+    // Midpoint of [840.0, 912.0] is 876.00
+    assert!(short_preview_args.contains(&"876.00".to_string()));
+    assert!(short_preview_args.contains(&"-frames:v".to_string()));
+    assert!(MediaInspector::build_short_midpoint_preview_args(
+        input,
+        &filter,
+        900.0,
+        840.0,
+        short_preview_out
+    )
+    .is_err());
 }
