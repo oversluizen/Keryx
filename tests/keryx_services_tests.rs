@@ -4,14 +4,15 @@
 
 use approx::assert_relative_eq;
 use keryx::config::{ChurchProfile, KeryxConfig, YouTubeOAuthConfig};
-use keryx::domain::KeryxWorkflowState;
+use keryx::domain::{ChapterItem, KeryxWorkflowState};
 use keryx::error::KeryxError;
 use keryx::services::{
-    FfmpegServiceTrait, LlmServiceTrait, LoudnessSample, OAuthTokenRecord, OllamaClient,
-    OllamaProtocolBuilder, PipelineOrchestrator, ProcessFfmpegRunner, SermonAnalysisResult,
-    SermonBoundaryProposal, ShortHighlightProposal, WhisperSegment, WhisperServiceTrait,
-    WhisperTranscript, WhisperTranscriptService, WhisperWord, YouTubePayloadBuilder,
-    YouTubeServiceTrait,
+    ExternalToolKind, FfmpegServiceTrait, LlmServiceTrait, LoudnessSample, OAuthTokenRecord,
+    OllamaClient, OllamaProtocolBuilder, PipelineOrchestrator, PodcastEpisodeMeta,
+    PodcastFeedBuilder, PreflightVerifier, ProcessFfmpegRunner, PublishSchedule,
+    SermonAnalysisResult, SermonBoundaryProposal, ShortHighlightProposal, ShortSocialPost,
+    SocialPlatform, SocialsPublisher, WhisperSegment, WhisperServiceTrait, WhisperTranscript,
+    WhisperTranscriptService, WhisperWord, YouTubePayloadBuilder, YouTubeServiceTrait,
 };
 use keryx::storage::KeryxRepository;
 use std::collections::HashMap;
@@ -416,4 +417,163 @@ fn test_tc_krx_017_pipeline_orchestrator_gates_lifecycle() {
         orchestrator.workflow.current_state,
         KeryxWorkflowState::Completed
     );
+}
+
+// ============================================================================
+// TC-KRX-024: Podcast RSS 2.0 Feed Generator & R2/S3 Distribution
+// ============================================================================
+
+#[test]
+fn test_tc_krx_024_podcast_rss_xml_and_r2_upload_descriptors() {
+    let profile = ChurchProfile::load_from_path(Path::new("config/church_profile.json")).unwrap();
+    let episodes = vec![PodcastEpisodeMeta {
+        episode_guid: "ebg-baken-2026-11-01-jozua-6".to_string(),
+        title: "Jozua 6 — Cherem en de Ban in het Oude Testament".to_string(),
+        speaker: "Ds. Jaco Oversluizen".to_string(),
+        description: "Preek over Gods heiligheid & toewijding bij Jericho.".to_string(),
+        pub_date_rfc2822: "Sun, 01 Nov 2026 10:00:00 +0100".to_string(),
+        audio_url: "https://media.ebghetbaken.nl/episodes/2026-11-01-jozua-6.mp3".to_string(),
+        audio_length_bytes: 54_820_192,
+        duration_seconds: 2360,
+        chapters: vec![
+            ChapterItem::new("00:00", "Schriftlezing Jozua 6"),
+            ChapterItem::new("05:51", "De betekenis van Cherem"),
+        ],
+    }];
+
+    let rss_xml = PodcastFeedBuilder::build_rss_xml(
+        &profile,
+        "https://media.ebghetbaken.nl/podcast.xml",
+        "https://media.ebghetbaken.nl/cover.jpg",
+        &episodes,
+    )
+    .expect("RSS 2.0 XML generation must succeed");
+
+    // Verify RSS 2.0 and iTunes / Spotify podcast invariants
+    assert!(rss_xml.contains(r#"<rss version="2.0""#));
+    assert!(rss_xml.contains("xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\""));
+    assert!(rss_xml.contains("<language>nl-NL</language>"));
+    assert!(rss_xml.contains("Evangelische Baptistengemeente Het Baken"));
+    assert!(rss_xml.contains("https://www.ebghetbaken.nl"));
+    assert!(rss_xml.contains("<itunes:author>Ds. Jaco Oversluizen</itunes:author>"));
+    assert!(rss_xml.contains(
+        r#"<enclosure url="https://media.ebghetbaken.nl/episodes/2026-11-01-jozua-6.mp3" length="54820192" type="audio/mpeg"/>"#
+    ));
+    assert!(rss_xml.contains("<itunes:duration>00:39:20</itunes:duration>"));
+    assert!(rss_xml.contains("00:00 Schriftlezing Jozua 6"));
+    // Verify XML escaping of '&'
+    assert!(rss_xml.contains("heiligheid &amp; toewijding"));
+
+    // Verify R2/S3 descriptors
+    let (mp3_desc, xml_desc) = PodcastFeedBuilder::build_r2_upload_descriptors(
+        "keryx-baken-podcast",
+        "https://media.ebghetbaken.nl",
+        "2026-11-01-jozua-6",
+    )
+    .unwrap();
+    assert_eq!(mp3_desc.bucket, "keryx-baken-podcast");
+    assert_eq!(mp3_desc.object_key, "episodes/2026-11-01-jozua-6.mp3");
+    assert_eq!(mp3_desc.content_type, "audio/mpeg");
+    assert_eq!(xml_desc.object_key, "podcast.xml");
+    assert_eq!(xml_desc.content_type, "application/rss+xml");
+}
+
+// ============================================================================
+// TC-KRX-025: Multi-Platform Socials Publisher (YT, IG, FB, TikTok & WhatsApp)
+// ============================================================================
+
+#[test]
+fn test_tc_krx_025_socials_publisher_four_platforms_and_whatsapp() {
+    let post = ShortSocialPost {
+        title: "Bij geen van beide! — Wie staat er aan jouw kant?".to_string(),
+        caption: "Als Jozua de bevelhebber van het leger van de HEER ontmoet, klinkt een onverwacht antwoord.".to_string(),
+        hashtags: vec!["#preek".to_string(), "#jozua".to_string(), "#geloof".to_string()],
+        video_url: "https://media.ebghetbaken.nl/shorts/2026-11-01-short-1.mp4".to_string(),
+        sermon_youtube_url: "https://youtu.be/YTXGTFGjgu0".to_string(),
+        schedule: PublishSchedule::Scheduled {
+            publish_at_iso8601: "2026-11-02T19:00:00Z".to_string(),
+        },
+        platforms: vec![
+            SocialPlatform::YouTubeShorts,
+            SocialPlatform::InstagramReels,
+            SocialPlatform::FacebookReels,
+            SocialPlatform::TikTok,
+        ],
+    };
+
+    // 1. Instagram Reels payload (Meta Graph API)
+    let ig_payload = SocialsPublisher::build_instagram_reels_payload(&post, "17841400000").unwrap();
+    assert_eq!(ig_payload["media_type"], "REELS");
+    assert_eq!(ig_payload["share_to_feed"], true);
+    assert_eq!(
+        ig_payload["video_url"],
+        "https://media.ebghetbaken.nl/shorts/2026-11-01-short-1.mp4"
+    );
+    assert!(ig_payload["caption"]
+        .as_str()
+        .unwrap()
+        .contains("#preek #jozua #geloof"));
+
+    // 2. Facebook Reels payload (Meta Graph Page Reels API)
+    let fb_payload = SocialsPublisher::build_facebook_reels_payload(&post, "1092837465").unwrap();
+    assert_eq!(fb_payload["page_id"], "1092837465");
+    assert_eq!(fb_payload["upload_phase"], "start");
+    assert_eq!(fb_payload["scheduled_publish_time"], "2026-11-02T19:00:00Z");
+
+    // 3. TikTok Content Posting API v2 payload
+    let tt_payload = SocialsPublisher::build_tiktok_publish_payload(&post).unwrap();
+    assert_eq!(tt_payload["endpoint"], "/v2/post/publish/video/init/");
+    assert_eq!(
+        tt_payload["post_info"]["privacy_level"],
+        "PUBLIC_TO_EVERYONE"
+    );
+    assert_eq!(tt_payload["source_info"]["source"], "PULL_FROM_URL");
+
+    // 4. YouTube Shorts scheduled payload
+    let yt_payload = SocialsPublisher::build_youtube_short_payload(&post, "29").unwrap();
+    assert_eq!(yt_payload["status"]["privacyStatus"], "private");
+    assert_eq!(yt_payload["status"]["publishAt"], "2026-11-02T19:00:00Z");
+    assert!(yt_payload["snippet"]["title"]
+        .as_str()
+        .unwrap()
+        .contains("#Shorts"));
+
+    // 5. WhatsApp / Gemeente-app share text
+    let wa_text = SocialsPublisher::format_whatsapp_share_text(
+        &post,
+        "Ds. Jaco Oversluizen",
+        "https://www.ebghetbaken.nl",
+    );
+    assert!(wa_text.contains("*Bij geen van beide!"));
+    assert!(wa_text.contains("Ds. Jaco Oversluizen"));
+    assert!(wa_text.contains("https://youtu.be/YTXGTFGjgu0"));
+    assert!(wa_text.contains("https://www.ebghetbaken.nl"));
+}
+
+// ============================================================================
+// TC-KRX-026: Zero-Python Preflight Verifier & yt-dlp Auto-Updater
+// ============================================================================
+
+#[test]
+fn test_tc_krx_026_zero_python_preflight_and_yt_dlp_updater() {
+    assert!(
+        PreflightVerifier::has_zero_python_dependency(),
+        "Keryx must have 0% Python/pip/venv dependency!"
+    );
+
+    let tools = PreflightVerifier::required_tools();
+    assert_eq!(tools.len(), 6);
+    assert!(tools.iter().any(|t| t.kind == ExternalToolKind::Ffmpeg));
+    assert!(tools.iter().any(|t| t.kind == ExternalToolKind::Ffprobe));
+    assert!(tools.iter().any(|t| t.kind == ExternalToolKind::YtDlp));
+    assert!(tools.iter().any(|t| t.kind == ExternalToolKind::DeepFilter));
+    assert!(tools.iter().any(|t| t.kind == ExternalToolKind::WhisperCli));
+    assert!(tools.iter().any(|t| t.kind == ExternalToolKind::Ollama));
+
+    for tool in &tools {
+        assert!(PreflightVerifier::verify_tool_spec(tool).is_ok());
+    }
+
+    let update_args = PreflightVerifier::build_yt_dlp_self_update_args();
+    assert_eq!(update_args, vec!["-U".to_string()]);
 }

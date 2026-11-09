@@ -6,10 +6,11 @@ use approx::assert_relative_eq;
 use keryx::config::{ChurchProfile, KeryxConfig, YouTubeOAuthConfig};
 use keryx::domain::{
     AudioZoneDetector, AudioZoneKind, ChapterItem, KeryxWorkflow, KeryxWorkflowState,
-    MetadataBuilder, QaExchange, ShortsCompositor, SpokenSermonFormatter, TranscriptSection,
+    MetadataBuilder, QaExchange, RedactionMode, RedactionPlan, RedactionSegment, ShortsCompositor,
+    SpokenSermonFormatter, TranscriptSection,
 };
 use keryx::error::KeryxError;
-use keryx::services::YouTubeServiceTrait;
+use keryx::services::{WhisperSegment, WhisperTranscript, WhisperWord, YouTubeServiceTrait};
 use keryx::storage::KeryxRepository;
 use proptest::prelude::*;
 use rstest::rstest;
@@ -575,4 +576,160 @@ fn test_tc_krx_011_sqlite_schema_v2_to_v3_migration() {
     let shorts = repo.get_shorts(sermon_id).unwrap();
     assert_eq!(shorts.len(), 1);
     assert_eq!(repo.count_videos().unwrap(), 1);
+}
+
+// ============================================================================
+// TC-KRX-023: Privacy & Pastoral Redaction Engine (SpliceCut, MuteAudio, Transcript)
+// ============================================================================
+
+#[test]
+fn test_tc_krx_023_redaction_plan_validation_and_intervals() {
+    let segments = vec![
+        RedactionSegment {
+            start_sec: 1920.0,
+            end_sec: 1965.0,
+            mode: RedactionMode::SpliceCut,
+            reason: "Persoonlijke voorbede uit de zaal".to_string(),
+        },
+        RedactionSegment {
+            start_sec: 2100.0,
+            end_sec: 2115.0,
+            mode: RedactionMode::MuteAudio,
+            reason: "Naam gemeentelid tijdens Q&A".to_string(),
+        },
+    ];
+
+    let plan = RedactionPlan::new(120.0, 2480.0, segments).expect("Valid redaction plan");
+
+    // Kept intervals after removing SpliceCut [1920..1965]:
+    // [120..1920] and [1965..2480] (MuteAudio stays in timeline, only muted)
+    let kept = plan.kept_intervals();
+    assert_eq!(kept.len(), 2);
+    assert_relative_eq!(kept[0].0, 120.0);
+    assert_relative_eq!(kept[0].1, 1920.0);
+    assert_relative_eq!(kept[1].0, 1965.0);
+    assert_relative_eq!(kept[1].1, 2480.0);
+
+    // Muted intervals
+    let muted = plan.muted_intervals();
+    assert_eq!(muted, vec![(2100.0, 2115.0)]);
+
+    // Effective duration: (2480 - 120) - (1965 - 1920) = 2360 - 45 = 2315s
+    assert_relative_eq!(plan.effective_duration_sec(), 2315.0);
+
+    // Deterministic FFmpeg filter expression must include mute volume=0 and concat=n=2
+    let filter = plan.build_ffmpeg_redaction_filter();
+    assert!(filter.contains("between(t,2100.00,2115.00)"));
+    assert!(filter.contains("volume=0"));
+    assert!(filter.contains("trim=start=120.00:end=1920.00"));
+    assert!(filter.contains("trim=start=1965.00:end=2480.00"));
+    assert!(filter.contains("concat=n=2:v=1:a=1"));
+}
+
+#[test]
+fn test_tc_krx_023_redaction_plan_rejects_overlap_and_out_of_bounds() {
+    // Overlapping segments must fail validation
+    let overlapping = vec![
+        RedactionSegment {
+            start_sec: 500.0,
+            end_sec: 550.0,
+            mode: RedactionMode::SpliceCut,
+            reason: "Deel 1".to_string(),
+        },
+        RedactionSegment {
+            start_sec: 540.0,
+            end_sec: 580.0,
+            mode: RedactionMode::MuteAudio,
+            reason: "Overlap".to_string(),
+        },
+    ];
+    assert!(RedactionPlan::new(100.0, 1000.0, overlapping).is_err());
+
+    // Segment outside [in_point_sec, out_point_sec] must fail validation
+    let out_of_bounds = vec![RedactionSegment {
+        start_sec: 50.0,
+        end_sec: 120.0,
+        mode: RedactionMode::SpliceCut,
+        reason: "Voor in-point".to_string(),
+    }];
+    assert!(RedactionPlan::new(100.0, 1000.0, out_of_bounds).is_err());
+}
+
+#[test]
+fn test_tc_krx_023_redact_whisper_transcript_strips_censored_words_and_segments() {
+    let plan = RedactionPlan::new(
+        0.0,
+        100.0,
+        vec![RedactionSegment {
+            start_sec: 20.0,
+            end_sec: 30.0,
+            mode: RedactionMode::SpliceCut,
+            reason: "Pastoraal vertrouwelijk".to_string(),
+        }],
+    )
+    .unwrap();
+
+    let transcript = WhisperTranscript {
+        language: "nl".to_string(),
+        segments: vec![
+            WhisperSegment {
+                id: 1,
+                start: 5.0,
+                end: 15.0,
+                text: "Welkom in de dienst".to_string(),
+                words: Vec::new(),
+            },
+            WhisperSegment {
+                id: 2,
+                start: 21.0,
+                end: 28.0,
+                text: "Dit persoonlijke verhaal moet gecensureerd worden".to_string(),
+                words: Vec::new(),
+            },
+            WhisperSegment {
+                id: 3,
+                start: 28.0,
+                end: 35.0,
+                text: "geheim woord maar dit blijft behouden".to_string(),
+                words: vec![
+                    WhisperWord {
+                        word: "geheim".to_string(),
+                        start: 28.2,
+                        end: 29.0,
+                    },
+                    WhisperWord {
+                        word: "woord".to_string(),
+                        start: 29.1,
+                        end: 29.8,
+                    },
+                    WhisperWord {
+                        word: "maar".to_string(),
+                        start: 30.2,
+                        end: 31.0,
+                    },
+                    WhisperWord {
+                        word: "dit".to_string(),
+                        start: 31.1,
+                        end: 32.0,
+                    },
+                    WhisperWord {
+                        word: "blijft".to_string(),
+                        start: 32.1,
+                        end: 33.5,
+                    },
+                    WhisperWord {
+                        word: "behouden".to_string(),
+                        start: 33.6,
+                        end: 35.0,
+                    },
+                ],
+            },
+        ],
+    };
+
+    let redacted = plan.redact_transcript(&transcript);
+    assert_eq!(redacted.segments.len(), 2);
+    assert_eq!(redacted.segments[0].text, "Welkom in de dienst");
+    assert!(!redacted.segments[1].text.contains("geheim"));
+    assert_eq!(redacted.segments[1].text, "maar dit blijft behouden");
 }

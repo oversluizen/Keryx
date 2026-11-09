@@ -437,3 +437,97 @@ fn test_tc_krx_022_three_way_appearance_modes() {
         "Anthracite slate blue must exceed DarkAqua neutral gray"
     );
 }
+
+/// TC-KRX-027: Studio UI Integration for Pastoral Redaction/Censorship,
+/// Podcast RSS & Channels (Spotify, Apple Podcasts, YouTube Music),
+/// 4 Socials Toggles (YT, IG, FB, TikTok), Schedule Selector, Camera X-Focus Slider,
+/// WhatsApp Share Copy, and Dutch "Controle 1/2/3" labels.
+#[test]
+fn test_tc_krx_027_studio_ui_redaction_podcast_socials_and_dutch_controles() {
+    let ctx = Context::default();
+    let theme = MacTheme::new(MacAppearance::Anthracite);
+    let tokens = StudioThemeTokens::default();
+
+    let mut shell = StudioShell::new(theme.clone(), tokens.clone());
+
+    // 1. Step 1: Add Pastoral Redaction / Censorship intervals and verify RedactionPlan
+    assert_eq!(shell.step_ingest.redactions.len(), 1); // Seeded with 1 default Q&A pastoral redaction
+    shell
+        .step_ingest
+        .add_redaction(
+            2100.0,
+            2115.0,
+            keryx::domain::RedactionMode::MuteAudio,
+            "Persoonlijke naam tijdens zaalvraag",
+        )
+        .expect("Valid redaction interval must be added");
+    assert_eq!(shell.step_ingest.redactions.len(), 2);
+
+    let plan = shell
+        .step_ingest
+        .build_redaction_plan()
+        .expect("RedactionPlan must validate");
+    assert_eq!(plan.segments.len(), 2);
+
+    run_ui_pass(&ctx, |ui| {
+        shell.step_ingest.show(ui, &theme, &tokens);
+    });
+
+    // 2. Step 3: Switch to Tab 2 (Podcast RSS & Kanalen) and verify Spotify/Apple/YT Music toggles
+    assert!(shell.step_text.podcast_spotify_enabled);
+    assert!(shell.step_text.podcast_apple_enabled);
+    assert!(shell.step_text.podcast_youtube_music_enabled);
+    shell.step_text.set_selected_tab(2);
+    assert_eq!(shell.step_text.selected_tab, 2);
+
+    run_ui_pass(&ctx, |ui| {
+        shell.step_text.show(ui, &theme, &tokens);
+    });
+
+    shell.step_text.mark_podcast_published();
+    assert!(shell.step_text.podcast_published);
+
+    // 3. Step 4: Verify 4 Socials toggles, schedule mode, camera X-focus slider, and WhatsApp share
+    assert!(shell.step_shorts.publish_yt_shorts);
+    assert!(shell.step_shorts.publish_ig_reels);
+    assert!(shell.step_shorts.publish_fb_reels);
+    assert!(shell.step_shorts.publish_tiktok);
+
+    shell.step_shorts.set_schedule_mode(1); // Inplannen
+    assert_eq!(shell.step_shorts.schedule_mode_idx, 1);
+
+    shell.step_shorts.set_camera_crop_x_pct(82.5);
+    assert_eq!(shell.step_shorts.camera_crop_x_pct, 82.5);
+
+    let wa_text = shell.step_shorts.copy_whatsapp_share_text();
+    assert!(shell.step_shorts.whatsapp_share_copied);
+    assert!(wa_text.contains("ebghetbaken.nl"));
+
+    run_ui_pass(&ctx, |ui| {
+        shell.step_shorts.show(ui, &theme, &tokens);
+    });
+
+    // 4. Verify Dutch "Controle 1/2/3" labels in full StudioShell render (no raw English "Gate 1/2/3" in UI shapes)
+    let mut full_out = ctx.run_ui(RawInput::default(), |ui| {
+        shell.show(ui);
+    });
+    full_out.textures_delta.clear();
+
+    let mut found_controle_label = false;
+    for clipped in &full_out.shapes {
+        if let egui::epaint::Shape::Text(text_shape) = &clipped.shape {
+            let txt = text_shape.galley.text();
+            if txt.contains("Controle 1") || txt.contains("PUBLICATIE CONTROLES") {
+                found_controle_label = true;
+            }
+            assert!(
+                !txt.contains("Gate 1") && !txt.contains("Gate 2") && !txt.contains("Gate 3"),
+                "English jargon 'Gate 1/2/3' must be replaced by Dutch 'Controle 1/2/3' in UI, found: `{txt}`"
+            );
+        }
+    }
+    assert!(
+        found_controle_label,
+        "Inspector must render Dutch 'Controle 1' / 'PUBLICATIE CONTROLES' labels"
+    );
+}

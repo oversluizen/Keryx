@@ -3,6 +3,9 @@
 pub mod ffmpeg_runner;
 pub mod ollama_client;
 pub mod pipeline_orchestrator;
+pub mod podcast_publisher;
+pub mod preflight;
+pub mod socials_publisher;
 pub mod whisper_runner;
 pub mod youtube_client;
 
@@ -12,6 +15,11 @@ pub use ollama_client::{
     SermonBoundaryProposal, ShortHighlightProposal,
 };
 pub use pipeline_orchestrator::PipelineOrchestrator;
+pub use podcast_publisher::{
+    PodcastChannelTargets, PodcastEpisodeMeta, PodcastFeedBuilder, R2UploadDescriptor,
+};
+pub use preflight::{ExternalToolKind, PreflightVerifier, ToolCommandSpec};
+pub use socials_publisher::{PublishSchedule, ShortSocialPost, SocialPlatform, SocialsPublisher};
 pub use whisper_runner::{
     WhisperSegment, WhisperServiceTrait, WhisperTranscript, WhisperTranscriptService, WhisperWord,
 };

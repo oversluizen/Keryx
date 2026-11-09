@@ -31,22 +31,24 @@ Uit de praktijkverwerking van o.a. de dienst van 1 november 2026 (`YTXGTFGjgu0`)
 
 ---
 
-## 2. De Herontworpen 6-Stappen Workflow van `Keryx`
+## 2. De Herontworpen 6-Stappen Workflow van `Keryx` (100% Rust / Zero-Python)
 
 ```
 +-----------------------------------------------------------------------------------+
-| STAP 1: DUAL-INPUT INGEST (YouTube Unlisted/Public Stream + Optionele Preektekst) |
+| STAP 1: DUAL-INPUT INGEST & PASTORALE CENSUUR / REDACTIE                          |
+|  - Pure Rust aansturing van standalone binaries (ffmpeg, yt-dlp -U, whisper-cli)  |
 |  - OAuth 2.0 met readonly + upload + force-ssl scopes                             |
 |  - Koppeling van voorbereide spreektekst (.md/.docx) als Ground-Truth referentie  |
+|  - In-stream Redactie-intervallen: Wegknippen (SpliceCut) of Dempen (MuteAudio)   |
 +-----------------------------------------------------------------------------------+
                                          |
                                          v
 +-----------------------------------------------------------------------------------+
 | STAP 2: TRANSCRIPT-FIRST GRENSDETECTIE & AUDIO-ZONE PROFILERING                   |
 |  - Volledige audio-extractie + Whisper large-v3-turbo (woord-timestamps)          |
-|  - Semantische bepaling van Preek Start/Eind op basis van transcript + brontekst  |
+|  - Automatische transcript-filtering van gecensureerde tijdvakken ([GEREDIGEERD]) |
 |  - EBU R128 / RMS luidheidsprofiel & stap-detectie (Zone A vs. Zone B schakelpunt)|
-|  ==> [GATE 1 in GUI: Controleer Start/Eind, Audio-Zones & 10s A/B Voorluisteren]  |
+|  ==> [CONTROLE 1: Audio & Redactie — Start/Eind, Censuur-blokken & Audio-Zones]   |
 +-----------------------------------------------------------------------------------+
                                          |
                                          v
@@ -60,32 +62,32 @@ Uit de praktijkverwerking van o.a. de dienst van 1 november 2026 (`YTXGTFGjgu0`)
                                          |
                                          v
 +-----------------------------------------------------------------------------------+
-| STAP 4: TRANSCRIPT-UITLIJNING, SPREKERS-EXPORT & VERANKERDE METADATA              |
+| STAP 4: TRANSCRIPT-UITLIJNING, PODCAST RSS 2.0 & VERANKERDE METADATA              |
 |  - Lokaal LLM (Ollama qwen3.5:9b / gemma4) lijnt Whisper-tekst uit met brontekst  |
 |  - Product A: Zuivere 'Gesproken Preektekst' (.md) met natuurlijke kopjes &       |
 |               expliciet gescheiden Vraag/Antwoord-blokken in de Q&A (0% AI-slop)  |
 |  - Product B: YouTube Titel, Hoofdstuk-timestamps, Bijbelplaatsen, Tags (<=500ch) |
 |               + 100% VERGRENDELD kerk-blok uit church_profile.json                |
-|  ==> [GATE 2 in GUI: Controleer Gesproken Tekst, Hoofdstukken & YouTube Metadata] |
+|  - Product C: iTunes/Spotify RSS 2.0 Feed (podcast.xml) + R2/S3 MP3 distributie   |
+|  ==> [CONTROLE 2: Tekst & Podcast — Gesproken Tekst, YouTube & Podcast Kanalen]   |
 +-----------------------------------------------------------------------------------+
                                          |
                                          v
 +-----------------------------------------------------------------------------------+
 | STAP 5: SPLITSCREEN-BEWUSTE SHORTS STUDIO (STACK-COMPOSITIE & FRAME PREVIEW)      |
 |  - Selectie van 1..3 hoogtepunten met exacte woord-getimede SRT uit Stap 4        |
-|  - 9:16 Stack-Compositie (1080x1920) uit church_profile.json:                     |
-|      [Logo Zone 0..250] + [Dia Crop 250..867] + [Camera 2x Crop 867..1761] +      |
-|      [Witte Ondertitelbalk 1761..1920] met SAR=1:1 en DAR=9:16                    |
+|  - 9:16 Stack-Compositie (1080x1920) met instelbare Camera X-Focus (%)            |
 |  - Verplichte generatie van stilstaand 9:16 preview-frame vóór volledige render   |
-|  ==> [GATE 3 in GUI: Visuele keuring 9:16 Preview + YouTube/Instagram teksten]    |
+|  ==> [CONTROLE 3: Shorts & Socials — 9:16 Preview, 4 Socials & Inplan-schema]     |
 +-----------------------------------------------------------------------------------+
                                          |
                                          v
 +-----------------------------------------------------------------------------------+
-| STAP 6: PUBLICATIE, ARCHIVERING & IN-PLACE UPDATE                                 |
+| STAP 6: MULTI-PLATFORM PUBLICATIE, PODCAST SYNC & ARCHIVERING                     |
 |  - YouTube upload (Preek + Shorts) én directe in-place beschrijvings-update       |
-|  - Kant-en-klare Instagram Reels export (MP4 + kopieerbare caption & hashtags)    |
-|  - Volledige SQLite SSOT registratie (sermons.db schema v3)                       |
+|  - Podcast publicatie naar Spotify, Apple Podcasts, YouTube Music & Website       |
+|  - Socials publicatie (Direct / Inplannen / Concept) naar YT, IG, FB & TikTok     |
+|  - 1-klik WhatsApp / Gemeente-app deeltekst + SQLite SSOT (sermons.db v3)         |
 +-----------------------------------------------------------------------------------+
 ```
 
@@ -113,8 +115,9 @@ D:\Programmeren\Keryx\
 │   │   └── church_profile.rs       // Deserialisatie & template-engine voor church_profile.json
 │   ├── domain/
 │   │   ├── mod.rs
-│   │   ├── state_machine.rs        // Statig HFSM voor de 6 stappen & 3 menselijke Gates
+│   │   ├── state_machine.rs        // Statig HFSM voor de 6 stappen & 3 menselijke Controles
 │   │   ├── audio_zones.rs          // Zone-detectie wiskunde, vaste gain & crossfade-plan
+│   │   ├── redaction.rs            // Privacy & Pastorale Censuur (SpliceCut, MuteAudio, Transcript-redactie)
 │   │   ├── transcript_align.rs     // Uitlijning Whisper-segmenten <-> Brontekst & Q&A parser
 │   │   ├── metadata_builder.rs     // Deterministische opbouw YouTube/Instagram + Locked Footer
 │   │   └── shorts_compositor.rs    // Filter-complex builder (Stack-layout + SAR 1:1 invariant)
@@ -124,25 +127,30 @@ D:\Programmeren\Keryx\
 │   │   └── repository.rs           // CRUD voor videos, sermons, audio_zones, chapters, shorts
 │   ├── services/
 │   │   ├── mod.rs
+│   │   ├── preflight.rs            // 100% Rust Zero-Python tool-verifier & yt-dlp -U auto-updater
 │   │   ├── ffmpeg_runner.rs        // Trait-gebaseerde FFmpeg/FFprobe abstractie (mockable)
 │   │   ├── ollama_client.rs        // Lokale LLM client (qwen3.5:9b / gemma4)
-│   │   └── youtube_client.rs       // OAuth2 (readonly + upload + force-ssl) & videos.insert/update
+│   │   ├── youtube_client.rs       // OAuth2 (readonly + upload + force-ssl) & videos.insert/update
+│   │   ├── podcast_publisher.rs    // iTunes/Spotify RSS 2.0 XML generator & R2/S3 distributie
+│   │   └── socials_publisher.rs    // Multi-platform Shorts/Reels (YT, IG, FB, TikTok) & WhatsApp
 │   └── ui/
 │       ├── mod.rs
 │       ├── theme.rs                // Tokens, afmetingen & 3-way appearance visuals sync
 │       ├── studio_shell.rs         // egui-macview 3-koloms SplitView (Sidebar, Canvas, Inspector)
-│       ├── step_ingest_cut.rs      // Stap 1 & Gate 1 (MacTrimScrubber, golfvorm, start/eind)
-│       ├── step_audio_zones.rs     // Stap 2 & 3 (MacLevelIndicator, Zone A/B, A/B preview)
-│       ├── step_text_metadata.rs   // Stap 4 & Gate 2 (MacSegmentedControl, MacTableView, MacTokenField)
-│       └── step_shorts_studio.rs   // Stap 5 & Gate 3 (9:16 Frame Preview, SRT-tabel, YT/IG export)
+│       ├── step_ingest_cut.rs      // Stap 1 (MacTrimScrubber, Pastorale Censuur / Redactie-tabel)
+│       ├── step_audio_zones.rs     // Stap 2 & Controle 1 (MacLevelIndicator, Zone A/B, Controle 1)
+│       ├── step_text_metadata.rs   // Stap 3 & Controle 2 (Preek .md, YouTube & Podcast RSS/Kanalen)
+│       └── step_shorts_studio.rs   // Stap 4 & Controle 3 (9:16 Preview, 4 Socials, Planning, Camera Focus)
 └── tests/
     ├── architecture_guard_tests.rs // Centrale GL-1015 bewaker (0% const, eSLOC, GUI subsystem)
-    └── keryx_core_invariants_tests.rs
+    ├── keryx_core_invariants_tests.rs
+    ├── keryx_services_tests.rs
+    └── keryx_ui_studio_tests.rs
 ```
 
 ---
 
-## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-022`)
+## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-027`)
 
 Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `tests/keryx_core_invariants_tests.rs`, `tests/keryx_services_tests.rs` en `tests/keryx_ui_studio_tests.rs` (`rstest`, `proptest`, `mockall`).
 
@@ -166,7 +174,12 @@ Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `te
 | **`TC-KRX-016`** | YouTube OAuth Token & REST Payload Builder | `OAuthTokenRecord` valideert de aanwezigheid van `readonly`, `upload` en `force-ssl`; `YouTubeClient` bouwt conforme YouTube Data API v3 JSON-payloads voor `videos.insert` en `videos.update`. |
 | **`TC-KRX-017`** | End-to-End Pipeline Orchestrator with 3 Gates | `PipelineOrchestrator` voert de 6 pipeline-stappen stapsgewijs uit en stopt deterministisch bij Gate 1, Gate 2 en Gate 3 zolang de menselijke goedkeuring ontbreekt. |
 | **`TC-KRX-018`** | macOS Studio Shell & Navigation | `StudioShell` implementeert de 3-koloms layout via pure AppKit widgets onder een standaard native Windows-venster (`WindowControlsStyle::NativeHost`): de buitenste `full_rect` tekent `theme.window_background()` met `theme.separator()` stroke; `MacToolbar::new("")` fungeert als slanke compacte toolbar (`height_compact`, zonder dubbele venstertitel en zonder dubbele traffic-lights/caption-knoppen) met het segmented appearance control; `MacMenuBar` en `MacCommandPalette` (`⌘K`); `MacSplitView` splitst sidebar, canvas en inspector; de sidebar vult met `theme.window_background()` en toont `MacOutlineView`; het canvas vult met `theme.control_background()` en `MacScrollView`; de inspector vult met `theme.window_background()`, `MacScrollView`, `MacStackView` (`show_separators(true)`) en `MacForm`; `MacCanvasFooter` (24pt); `MacToastManager` en `NSUndoManager`. Elke render-frame roept verplicht `theme.apply_to_egui(ctx)` aan. |
-| **`TC-KRX-019`** | Step 1 & 2 Ingest, Cut & Audio-Zones | `StepIngestCut` & `StepAudioZones` tonen `MacPathControl` voor preekscript en videobestand; `MacTrimScrubber` met 64-bar genormaliseerde golfvorm (`.waveform(&waveform)`) en gemarkeerde `MacTimelineZone`s (`ClosedMic` 0..351s, `OpenMic` 351..3849s), versleepbare in/out handles en playhead; `MacLevelIndicator` voor LUFS monitoring (-44.0 raw vs -13.0 restored) en True Peak (-1.0 dB); `MacProgressIndicator` (`Bar` & `Spinning`); Gate 1 Approval Button (`MacButtonCell`). |
-| **`TC-KRX-020`** | Step 3 Text & YouTube Metadata | `StepTextMetadata` bevat `MacSegmentedControl` voor omschakeling tussen Uitgeschreven Preek (.md) en YouTube Metadata; invoer via `MacInputCell` en `MacCard` (0% raw `text_edit_*`); `MacTableView` voor Hoofdstukken en Q&A vraag/antwoord-paren; `MacTokenField` voor YouTube tags met budget teller (`<= 500` tekens); vergrendelde kerk-footer uit `ChurchProfile` (`www.ebghetbaken.nl`, `evangelische baptistengemeente`); Gate 2 Approval Button (`MacButtonCell`) en 'Werk YouTube-beschrijving bij' knop. |
-| **`TC-KRX-021`** | Step 4 Shorts Studio & Headless UI Render Tests | `StepShortsStudio` toont 9:16 Preview weergave via `MacCard` + `MacThumbnailCell` voor geselecteerde shorts (*"Bij geen van beide!"* en *"Aan de andere kant van het graf"*); `MacTableView` voor woord-getimede `.srt` ondertitelregels; `MacSegmentedControl` + `MacTokenField` voor YouTube Shorts en Instagram Reels captions/hashtags; Gate 3 Approval Button (`MacButtonCell`, alleen actief indien preview-pad aanwezig). |
+| **`TC-KRX-019`** | Step 1 & 2 Ingest, Cut & Audio-Zones | `StepIngestCut` & `StepAudioZones` tonen `MacPathControl` voor preekscript en videobestand; `MacTrimScrubber` met 64-bar genormaliseerde golfvorm (`.waveform(&waveform)`) en gemarkeerde `MacTimelineZone`s (`ClosedMic` 0..351s, `OpenMic` 351..3849s), versleepbare in/out handles en playhead; `MacLevelIndicator` voor LUFS monitoring (-44.0 raw vs -13.0 restored) en True Peak (-1.0 dB); `MacProgressIndicator` (`Bar` & `Spinning`); Controle 1 Approval Button (`MacButtonCell`). |
+| **`TC-KRX-020`** | Step 3 Text & YouTube Metadata | `StepTextMetadata` bevat `MacSegmentedControl` voor omschakeling tussen Uitgeschreven Preek (.md), YouTube Metadata en Podcast RSS; invoer via `MacInputCell` en `MacCard` (0% raw `text_edit_*`); `MacTableView` voor Hoofdstukken en Q&A vraag/antwoord-paren; `MacTokenField` voor YouTube tags met budget teller (`<= 500` tekens); vergrendelde kerk-footer uit `ChurchProfile` (`www.ebghetbaken.nl`, `evangelische baptistengemeente`); Controle 2 Approval Button (`MacButtonCell`) en 'Werk YouTube-beschrijving bij' knop. |
+| **`TC-KRX-021`** | Step 4 Shorts Studio & Headless UI Render Tests | `StepShortsStudio` toont 9:16 Preview weergave via `MacCard` + `MacThumbnailCell` voor geselecteerde shorts (*"Bij geen van beide!"* en *"Aan de andere kant van het graf"*); `MacTableView` voor woord-getimede `.srt` ondertitelregels; `MacSegmentedControl` + `MacTokenField` voor YouTube Shorts en Instagram Reels captions/hashtags; Controle 3 Approval Button (`MacButtonCell`, alleen actief indien preview-pad aanwezig). |
 | **`TC-KRX-022`** | Three-Way Studio Appearance Mode (`Aqua`, `Anthracite`, `DarkAqua`) | Volledige 100% delegatie van alle themakleuren en oppervlaktetokens aan `egui_macview::MacTheme` (`MacAppearance::Aqua`, `Anthracite`, `DarkAqua`) en `theme.apply_to_egui(ctx)`. `Keryx` bevat 0% eigen `Color32` constructoren en 0% inline kleurdefinities. `Antraciet (Anthracite)` is de standaard rustige studio-tussenmodus met slate-oppervlakken tussen `Aqua` en `DarkAqua`. De topbalk bevat een `MacSegmentedControl` voor live omschakeling tussen de drie thema's. Invariant: `window_background` van `Anthracite` is strikt donkerder dan `Aqua` en heeft een koele slate-blauwe tint ten opzichte van `DarkAqua`. |
+| **`TC-KRX-023`** | Privacy & Pastoral Redaction Engine (`src/domain/redaction.rs`) | `RedactionPlan` valideert dat intermediaire `RedactionSegment`-intervallen (`RedactionMode::SpliceCut` en `RedactionMode::MuteAudio`) strikt binnen `[in_point_sec, out_point_sec]` vallen en niet overlappen; berekent de behouden deelintervallen voor `SpliceCut` en gedempte bereiken voor `MuteAudio`; genereert de deterministische FFmpeg filter-expressie (`trim`/`atrim`/`concat` en `volume=enable='between(t,...)'`); en filtert/redigeert Whisper-transcriptsegmenten die met gecensureerde intervallen overlappen zodat geen enkel gecensureerd woord in tekst- of ondertitelexports lekt. |
+| **`TC-KRX-024`** | Podcast RSS 2.0 Feed Generator & R2/S3 Distribution (`src/services/podcast_publisher.rs`) | `PodcastFeedBuilder` genereert een valide iTunes/Spotify-conforme RSS 2.0 XML-feed (`<rss version="2.0">`, `<itunes:author>`, `<enclosure url="..." length="..." type="audio/mpeg"/>`, `<itunes:duration>`, hoofdstukken-samenvatting en EBG Het Baken metadata uit `ChurchProfile`) en bouwt getypeerde S3/Cloudflare R2 upload-descriptors voor de MP3-aflevering en `podcast.xml`. |
+| **`TC-KRX-025`** | Multi-Platform Socials Publisher (`src/services/socials_publisher.rs`) | `SocialsPublisher` bouwt getypeerde publicatie-payloads voor alle 4 de ondersteunde verticale videoplatformen: **YouTube Shorts**, **Instagram Reels** (Meta Graph API `media_type=REELS`), **Facebook Reels** (`/video_reels`), en **TikTok** (`/v2/post/publish/video/init/`), inclusief ondersteuning voor `PublishSchedule` (`Immediate`, `Scheduled { publish_at_iso8601 }`, `DraftOnly`) en een 1-klik WhatsApp / Gemeente-app deeltekst-formatter. |
+| **`TC-KRX-026`** | Zero-Python Preflight Tool Verifier & `yt-dlp` Auto-Updater (`src/services/preflight.rs`) | `PreflightVerifier` verifieert de vereiste standalone cli-tools (`ffmpeg`, `ffprobe`, `yt-dlp`, `deep-filter`, `whisper-cli`, `ollama`) met **0% Python/pip/venv afhankelijkheid** (`has_zero_python_dependency() == true`), en bouwt het deterministische `yt-dlp -U` self-update commando om YouTube-extractiebreuken automatisch te verhelpen. |
+| **`TC-KRX-027`** | Studio UI Integration: Censuur, Podcast, 4 Socials & Nederlandse Controles (`src/ui/`) | `StepIngestCut` bevat de Pastorale Censuur / Redactie-sectie (`MacTableView`, `MacInputCell`, `MacPopUpButton` voor `Wegknippen (Cut)` vs `Dempen (Mute)`, `MacButtonCell`) en toont redactie-zones op `MacTrimScrubber`; `StepTextMetadata` bevat de 3e tab `"Podcast RSS & Kanalen"` met `MacToggle`s voor Spotify, Apple Podcasts en YouTube Music; `StepShortsStudio` bevat 4 platform-toggles (`MacToggle` voor YouTube Shorts, Instagram Reels, Facebook Reels, TikTok), publicatieschema (`MacSegmentedControl`: `"Direct"`, `"Inplannen"`, `"Concept"`), camera X-focus `MacSlider`, en een WhatsApp kopieerknop; alle Engelse `"Gate 1/2/3"` UI-labels zijn vervangen door helder Nederlands (`"Controle 1/2/3"`). |

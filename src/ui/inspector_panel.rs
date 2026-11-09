@@ -52,7 +52,7 @@ pub fn render_inspector_panel(
                 .show(scroll_ui, |stack| {
                     stack.add(|s_ui| {
                         s_ui.label(
-                            egui::RichText::new("WORKFLOW GATES")
+                            egui::RichText::new("PUBLICATIE CONTROLES")
                                 .strong()
                                 .color(theme.label()),
                         );
@@ -61,7 +61,7 @@ pub fn render_inspector_panel(
                         MacForm::new("inspector_gates_form")
                             .theme(theme)
                             .show(s_ui, |form| {
-                                form.row_label("Gate 1 (Audio):", |v_ui| {
+                                form.row_label("Controle 1 (Audio & Redactie):", |v_ui| {
                                     let txt = if params.gate1_approved {
                                         "Goedgekeurd"
                                     } else {
@@ -69,7 +69,7 @@ pub fn render_inspector_panel(
                                     };
                                     v_ui.label(txt);
                                 });
-                                form.row_label("Gate 2 (Tekst):", |v_ui| {
+                                form.row_label("Controle 2 (Tekst & Podcast):", |v_ui| {
                                     let txt = if params.gate2_approved {
                                         "Goedgekeurd"
                                     } else {
@@ -77,7 +77,7 @@ pub fn render_inspector_panel(
                                     };
                                     v_ui.label(txt);
                                 });
-                                form.row_label("Gate 3 (Shorts):", |v_ui| {
+                                form.row_label("Controle 3 (Shorts & Socials):", |v_ui| {
                                     let txt = if params.gate3_approved {
                                         "Goedgekeurd"
                                     } else {

@@ -174,11 +174,11 @@ impl StepAudioZones {
 
         ui.add_space(tokens.panel_padding);
 
-        // Gate 1 Approval Button
+        // Controle 1 Approval Button
         let gate1_label = if self.gate1_approved {
-            "Gate 1: Goedgekeurd (Audio & Knip)"
+            "Controle 1: Goedgekeurd (Audio & Redactie)"
         } else {
-            "Keur Gate 1 Goed (Bevestig Audio-Zones)"
+            "Keur Controle 1 Goed (Bevestig Audio & Redactie)"
         };
 
         let btn = MacButtonCell::new(gate1_label)

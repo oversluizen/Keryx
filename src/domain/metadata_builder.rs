@@ -1,10 +1,11 @@
 //! YouTube and social media metadata generation and invariant enforcement.
 
 use crate::config::ChurchProfile;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// Timed chapter marker for YouTube description timeline.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChapterItem {
     /// Formatted timestamp string (e.g. `00:00` or `05:51`).
     pub timestamp_str: String,

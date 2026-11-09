@@ -86,6 +86,16 @@ pub struct StudioThemeTokens {
     pub default_restored_lufs: f32,
     /// Default true peak decibels.
     pub default_true_peak_db: f32,
+    /// Default pastoral redaction start timestamp in seconds.
+    pub default_redact_start_sec: f32,
+    /// Default pastoral redaction end timestamp in seconds.
+    pub default_redact_end_sec: f32,
+    /// Default camera crop horizontal focus percentage (e.g. 84.0%).
+    pub default_camera_crop_x_pct: f32,
+    /// Minimum camera crop horizontal focus percentage (0.0%).
+    pub camera_crop_min_pct: f32,
+    /// Maximum camera crop horizontal focus percentage (100.0%).
+    pub camera_crop_max_pct: f32,
     /// Maximum YouTube tag budget in characters.
     pub default_max_tags_budget: usize,
     /// 64-sample normalized audio waveform profile for sermons.
@@ -147,6 +157,11 @@ impl Default for StudioThemeTokens {
             default_open_mic_lufs: -22.0,
             default_restored_lufs: -14.0,
             default_true_peak_db: -1.0,
+            default_redact_start_sec: 1920.0,
+            default_redact_end_sec: 1965.0,
+            default_camera_crop_x_pct: 84.0,
+            camera_crop_min_pct: 0.0,
+            camera_crop_max_pct: 100.0,
             default_max_tags_budget: 500,
             sample_waveform: generate_sample_sermon_waveform(),
         }

@@ -4,6 +4,7 @@
 //! - SPEC-001 `TC-KRX-018`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
+use crate::domain::RedactionMode;
 use crate::ui::step_audio_zones::StepAudioZones;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
@@ -27,6 +28,12 @@ pub fn seed_workflow_steps(
         tokens.default_sermon_duration_sec,
     );
     step1.zone_split_sec = tokens.default_sermon_zone_split_sec;
+    let _ = step1.add_redaction(
+        tokens.default_redact_start_sec,
+        tokens.default_redact_end_sec,
+        RedactionMode::SpliceCut,
+        "Persoonlijk pastoraal deel tijdens zaalvragen",
+    );
 
     let step2 = StepAudioZones::new(
         tokens.default_sermon_zone_split_sec,
