@@ -49,6 +49,21 @@ pub struct PathsConfig {
     pub church_profile_path: String,
 }
 
+impl Default for PathsConfig {
+    fn default() -> Self {
+        Self {
+            database_path: "D:/SermonProcessor/db/sermons.db".to_string(),
+            temp_downloads_dir: "E:/SermonProcessor/Temp/Downloads".to_string(),
+            temp_audio_dir: "E:/SermonProcessor/Temp/Audio".to_string(),
+            temp_clips_dir: "E:/SermonProcessor/Temp/Clips".to_string(),
+            output_podcast_dir: "E:/SermonProcessor/Output/Podcast".to_string(),
+            output_shorts_dir: "E:/SermonProcessor/Output/Shorts".to_string(),
+            archive_transcripts_dir: "D:/SermonProcessor/Archive/Transcripts".to_string(),
+            church_profile_path: "config/church_profile.json".to_string(),
+        }
+    }
+}
+
 /// Whisper transcription engine configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhisperConfig {
@@ -270,6 +285,26 @@ impl TimeScales {
     /// Percentage divisor (`100.0`).
     pub fn percent_divisor() -> f32 {
         100.0
+    }
+
+    /// Minimum normalized waveform bar height (`0.05`).
+    pub fn waveform_min_bar() -> f32 {
+        0.05
+    }
+
+    /// Maximum normalized waveform bar height (`0.95`).
+    pub fn waveform_max_bar() -> f32 {
+        0.95
+    }
+
+    /// Default number of bars in the timeline scrubber waveform (`64`).
+    pub fn waveform_default_bars() -> usize {
+        64
+    }
+
+    /// Low-rate mono PCM sample rate in Hz for fast audio waveform extraction (`100`).
+    pub fn waveform_sample_rate_hz() -> u32 {
+        100
     }
 }
 

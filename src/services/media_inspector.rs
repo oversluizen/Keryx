@@ -1,7 +1,8 @@
-//! Live Media Inspector (`ffprobe` JSON parser) and Frame Preview Extractor (`ffmpeg`).
+//! Live Media Inspector (`ffprobe` JSON parser), Waveform & Frame Preview Extractor (`ffmpeg`).
 //!
-//! Grounded in `SPEC-001` (`TC-KRX-030`) and `GL-1015`.
+//! Grounded in `SPEC-001` (`TC-KRX-030`, `TC-KRX-032`) and `GL-1015`.
 
+use crate::config::TimeScales;
 use crate::error::KeryxError;
 use crate::services::ProcessFfmpegRunner;
 use serde::{Deserialize, Serialize};
@@ -54,38 +55,36 @@ struct RawFfprobeOutput {
     format: Option<RawFfprobeFormat>,
 }
 
-/// Deterministic media inspector and frame preview CLI builder.
+/// Deterministic media inspector, waveform analyzer, and frame preview CLI builder.
 pub struct MediaInspector;
 
 impl MediaInspector {
     /// Builds CLI arguments for `ffprobe -v quiet -print_format json -show_format -show_streams <input>`.
     pub fn build_ffprobe_json_args(input_video: &Path) -> Vec<String> {
-        vec![
-            "-v".to_string(),
-            "quiet".to_string(),
-            "-print_format".to_string(),
-            "json".to_string(),
-            "-show_format".to_string(),
-            "-show_streams".to_string(),
-            input_video.to_string_lossy().to_string(),
+        [
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            &input_video.to_string_lossy(),
         ]
+        .into_iter()
+        .map(String::from)
+        .collect()
     }
 
     /// Parses `ffprobe` JSON stdout into a validated [`MediaProbeMetadata`].
     pub fn parse_ffprobe_json(json_str: &str) -> Result<MediaProbeMetadata, KeryxError> {
         let raw: RawFfprobeOutput = serde_json::from_str(json_str)?;
-
         let mut duration_seconds = raw
             .format
             .and_then(|f| f.duration)
             .and_then(|d| d.trim().parse::<f64>().ok())
             .unwrap_or(0.0);
-
-        let mut width = 0;
-        let mut height = 0;
-        let mut video_codec = String::new();
-        let mut audio_codec = String::new();
-        let mut sample_rate_hz = 0;
+        let (mut width, mut height, mut sample_rate_hz) = (0, 0, 0);
+        let (mut video_codec, mut audio_codec) = (String::new(), String::new());
 
         for stream in raw.streams {
             if duration_seconds <= 0.0 {
@@ -115,19 +114,16 @@ impl MediaInspector {
                 _ => {}
             }
         }
-
         if !duration_seconds.is_finite() || duration_seconds <= 0.0 {
             return Err(KeryxError::Validation(
                 "ffprobe JSON bevat geen geldige positieve mediaduur".to_string(),
             ));
         }
-
         if width == 0 || height == 0 {
             return Err(KeryxError::Validation(
                 "ffprobe JSON bevat geen geldige videostream-afmetingen".to_string(),
             ));
         }
-
         Ok(MediaProbeMetadata {
             duration_seconds,
             width,
@@ -144,17 +140,13 @@ impl MediaInspector {
         input_video: &Path,
     ) -> Result<MediaProbeMetadata, KeryxError> {
         let args = Self::build_ffprobe_json_args(input_video);
-        let output = std::process::Command::new(ffprobe_bin)
-            .args(&args)
-            .output()?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(KeryxError::Validation(format!(
-                "ffprobe uitvoering mislukt: {stderr}"
-            )));
-        }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        Self::parse_ffprobe_json(&stdout)
+        let output = ProcessFfmpegRunner::run_checked_media_command(
+            ffprobe_bin,
+            input_video,
+            &args,
+            "ffprobe",
+        )?;
+        Self::parse_ffprobe_json(&String::from_utf8_lossy(&output.stdout))
     }
 
     /// Builds FFmpeg CLI arguments to extract a single full-frame PNG at `playhead_sec`.
@@ -163,21 +155,25 @@ impl MediaInspector {
         playhead_sec: f64,
         output_png: &Path,
     ) -> Vec<String> {
-        let clamped_sec = if playhead_sec.is_finite() {
+        let clamped = if playhead_sec.is_finite() {
             playhead_sec.max(0.0)
         } else {
             0.0
         };
-        vec![
-            "-y".to_string(),
-            "-ss".to_string(),
-            format!("{clamped_sec:.2}"),
-            "-i".to_string(),
-            input_video.to_string_lossy().to_string(),
-            "-frames:v".to_string(),
-            "1".to_string(),
-            output_png.to_string_lossy().to_string(),
+        let ts = format!("{clamped:.2}");
+        [
+            "-y",
+            "-ss",
+            &ts,
+            "-i",
+            &input_video.to_string_lossy(),
+            "-frames:v",
+            "1",
+            &output_png.to_string_lossy(),
         ]
+        .into_iter()
+        .map(String::from)
+        .collect()
     }
 
     /// Executes single-frame PNG extraction at `playhead_sec` via `ffmpeg`.
@@ -193,15 +189,12 @@ impl MediaInspector {
             )));
         }
         let args = Self::build_video_frame_extract_args(input_video, playhead_sec, output_png);
-        let output = std::process::Command::new(ffmpeg_bin)
-            .args(&args)
-            .output()?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(KeryxError::Validation(format!(
-                "ffmpeg frame-extractie mislukt: {stderr}"
-            )));
-        }
+        ProcessFfmpegRunner::run_checked_media_command(
+            ffmpeg_bin,
+            input_video,
+            &args,
+            "ffmpeg frame-extractie",
+        )?;
         Ok(())
     }
 
@@ -219,7 +212,6 @@ impl MediaInspector {
                 "Ongeldig Short-tijdsbereik [{start_sec:.2}..{end_sec:.2}] voor preview-frame"
             )));
         }
-
         let midpoint_sec = start_sec + (end_sec - start_sec) * 0.5;
         Ok(ProcessFfmpegRunner::build_short_preview_frame_args(
             input_video,
@@ -245,15 +237,95 @@ impl MediaInspector {
             end_sec,
             output_png,
         )?;
-        let output = std::process::Command::new(ffmpeg_bin)
-            .args(&args)
-            .output()?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(KeryxError::Validation(format!(
-                "ffmpeg Short preview-extractie mislukt: {stderr}"
-            )));
-        }
+        ProcessFfmpegRunner::run_checked_media_command(
+            ffmpeg_bin,
+            input_video,
+            &args,
+            "ffmpeg Short preview",
+        )?;
         Ok(())
+    }
+
+    /// Computes a normalized waveform bar profile (`[0.05..=0.95]`) from raw 16-bit little-endian PCM bytes.
+    pub fn compute_waveform_from_pcm_s16le(pcm_bytes: &[u8], num_bars: usize) -> Vec<f32> {
+        let bars_count = num_bars.max(1);
+        let (min_bar, max_bar) = (
+            TimeScales::waveform_min_bar(),
+            TimeScales::waveform_max_bar(),
+        );
+        let sample_count = pcm_bytes.len() / 2;
+        if sample_count == 0 {
+            return vec![min_bar; bars_count];
+        }
+        let chunk_samples = (sample_count / bars_count).max(1);
+        let mut rms_buckets = Vec::with_capacity(bars_count);
+        for bar_idx in 0..bars_count {
+            let start_s = (bar_idx * chunk_samples).min(sample_count.saturating_sub(1));
+            let end_s = ((bar_idx + 1) * chunk_samples)
+                .min(sample_count)
+                .max(start_s + 1);
+            let mut sum_sq = 0.0_f64;
+            for s_idx in start_s..end_s {
+                let p = s_idx * 2;
+                let val = i16::from_le_bytes([pcm_bytes[p], pcm_bytes[p + 1]]) as f64;
+                sum_sq += val * val;
+            }
+            rms_buckets.push((sum_sq / ((end_s - start_s) as f64)).sqrt() as f32);
+        }
+        let peak = rms_buckets.iter().copied().fold(1.0_f32, f32::max);
+        let span = max_bar - min_bar;
+        rms_buckets
+            .into_iter()
+            .map(|r| (min_bar + (r / peak) * span).clamp(min_bar, max_bar))
+            .collect()
+    }
+
+    /// Extracts a normalized audio waveform profile from `input_media` via low-rate mono PCM `ffmpeg` pipe.
+    pub fn extract_audio_waveform(
+        ffmpeg_bin: &Path,
+        input_media: &Path,
+        num_bars: usize,
+    ) -> Result<Vec<f32>, KeryxError> {
+        let sr = TimeScales::waveform_sample_rate_hz().to_string();
+        let args: Vec<String> = [
+            "-v",
+            "error",
+            "-i",
+            &input_media.to_string_lossy(),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            &sr,
+            "-f",
+            "s16le",
+            "-",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let output = ProcessFfmpegRunner::run_checked_media_command(
+            ffmpeg_bin,
+            input_media,
+            &args,
+            "ffmpeg golfvorm",
+        )?;
+        Ok(Self::compute_waveform_from_pcm_s16le(
+            &output.stdout,
+            num_bars,
+        ))
+    }
+
+    /// Decodes an extracted PNG/JPEG frame from disk into `(width, height, rgba8_bytes)` for `egui::TextureHandle`.
+    pub fn decode_image_rgba(image_path: &Path) -> Result<(u32, u32, Vec<u8>), KeryxError> {
+        let dyn_img = image::open(image_path).map_err(|e| {
+            KeryxError::Validation(format!(
+                "Kan videoframe-afbeelding niet decoderen ({}): {e}",
+                image_path.display()
+            ))
+        })?;
+        let rgba = dyn_img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        Ok((w, h, rgba.into_raw()))
     }
 }

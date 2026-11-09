@@ -3,6 +3,7 @@
 use crate::error::KeryxError;
 use crate::services::media_inspector::{MediaInspector, MediaProbeMetadata};
 use std::path::Path;
+use std::process::{Command, Output, Stdio};
 
 /// Single loudness measurement point in time.
 #[derive(Debug, Clone, PartialEq)]
@@ -247,5 +248,43 @@ impl FfmpegServiceTrait for ProcessFfmpegRunner {
         _output_mp4: &Path,
     ) -> Result<(), KeryxError> {
         Ok(())
+    }
+}
+
+impl ProcessFfmpegRunner {
+    /// Executes an external media binary (`ffmpeg` or `ffprobe`) with `Stdio::null()` and `CREATE_NO_WINDOW` on Windows.
+    pub fn run_checked_media_command(
+        bin: &Path,
+        input_file: &Path,
+        args: &[String],
+        op_label: &str,
+    ) -> Result<Output, KeryxError> {
+        if !input_file.exists() {
+            return Err(KeryxError::Validation(format!(
+                "Videobestand niet gevonden op schijf: {}",
+                input_file.display()
+            )));
+        }
+        let mut cmd = Command::new(bin);
+        cmd.stdin(Stdio::null()).args(args);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = cmd.output().map_err(|e| {
+            KeryxError::Validation(format!(
+                "{op_label}: programma niet gevonden of kon niet starten ({}): {e}",
+                bin.display()
+            ))
+        })?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(KeryxError::Validation(format!(
+                "{op_label} mislukt: {stderr}"
+            )));
+        }
+        Ok(output)
     }
 }

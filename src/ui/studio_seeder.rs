@@ -4,8 +4,10 @@
 //! - SPEC-001 `TC-KRX-018`, `TC-KRX-028`, `TC-KRX-029` & `TC-KRX-031`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
+use crate::config::PathsConfig;
 use crate::domain::{RedactionMode, RedactionSegment, VideoCatalogEntry, VideoWorkflowStatus};
 use crate::services::{WhisperSegment, WhisperTranscript};
+use crate::storage::CatalogLoader;
 use crate::ui::step_audio_zones::StepAudioZones;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
@@ -224,6 +226,45 @@ pub fn seed_workflow_steps(
         "D:\\Video\\shorts_preview_YTXGTFGjgu0_01.png".to_string(),
     ));
 
+    (step1, step2, step3, step4)
+}
+
+/// Loads the live sermon/video catalog from `PathsConfig` (`sermons.db` read-only + media/transcript dirs),
+/// falling back to [`seed_video_catalog`] only if the database is unavailable or empty.
+pub fn load_or_seed_workflow_steps(
+    tokens: &StudioThemeTokens,
+    paths: &PathsConfig,
+) -> (
+    StepIngestCut,
+    StepAudioZones,
+    StepTextMetadata,
+    StepShortsStudio,
+) {
+    let (mut step1, mut step2, mut step3, mut step4) = seed_workflow_steps(tokens);
+    if let Ok(live_catalog) = CatalogLoader::discover_live_catalog(paths) {
+        if !live_catalog.is_empty() {
+            step1.catalog = live_catalog;
+            let initial_id = step1
+                .catalog
+                .iter()
+                .find(|e| e.video_id == "YTXGTFGjgu0")
+                .or_else(|| step1.catalog.first())
+                .map(|e| e.video_id.clone());
+            if let Some(vid) = initial_id {
+                if let Some(entry) = step1.load_video_by_id(&vid) {
+                    step2.zone_split_sec = entry.zone_split_sec as f32;
+                    step3.youtube_title =
+                        format!("{} — {}", entry.title_and_scripture(), entry.speaker);
+                    if !entry.short_titles.is_empty() {
+                        step4.shorts_titles = entry.short_titles;
+                    }
+                    step4.selected_short_idx = 0;
+                    step4.source_video_path = step1.video_path.clone();
+                    step4.set_preview_frame_path(None);
+                }
+            }
+        }
+    }
     (step1, step2, step3, step4)
 }
 

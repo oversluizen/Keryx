@@ -4,6 +4,7 @@
 //! - SPEC-001 `TC-KRX-018` .. `TC-KRX-022`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, AppKit Invariants)
 
+use crate::config::PathsConfig;
 use crate::domain::ShortHighlightCandidate;
 use crate::error::KeryxError;
 use crate::ui::inspector_panel::{render_inspector_panel, InspectorParams};
@@ -80,23 +81,25 @@ pub struct StudioShell {
 }
 
 impl StudioShell {
-    /// Constructs a new `StudioShell` with specified theme and design tokens, seeded with realistic sermon data.
-    pub fn new(theme: MacTheme, tokens: StudioThemeTokens) -> Self {
+    fn from_steps(
+        theme: MacTheme,
+        tokens: StudioThemeTokens,
+        steps: (
+            StepIngestCut,
+            StepAudioZones,
+            StepTextMetadata,
+            StepShortsStudio,
+        ),
+    ) -> Self {
         let theme = theme.with_window_controls_style(WindowControlsStyle::NativeHost);
-        let sidebar_w = tokens.sidebar_initial_width;
-        let inspector_w = tokens.inspector_initial_width;
-
-        let (step1, step2, step3, step4) = crate::ui::studio_seeder::seed_workflow_steps(&tokens);
-
         let appearance_idx = match theme.appearance {
             MacAppearance::Aqua => 0,
             MacAppearance::Anthracite => 1,
             MacAppearance::DarkAqua => 2,
         };
-
-        let palette_items = crate::ui::studio_seeder::seed_command_palette_items();
-
         Self {
+            sidebar_width: tokens.sidebar_initial_width,
+            inspector_width: tokens.inspector_initial_width,
             theme,
             tokens,
             appearance_idx,
@@ -104,20 +107,30 @@ impl StudioShell {
             is_maximized: false,
             undo_manager: NSUndoManager::new(),
             toast_manager: MacToastManager::new(),
-            palette: MacCommandPalette::new(palette_items),
+            palette: MacCommandPalette::new(crate::ui::studio_seeder::seed_command_palette_items()),
             active_tab: StudioTab::IngestCut,
-            sidebar_width: sidebar_w,
-            inspector_width: inspector_w,
-            step_ingest: step1,
-            step_audio: step2,
-            step_text: step3,
-            step_shorts: step4,
+            step_ingest: steps.0,
+            step_audio: steps.1,
+            step_text: steps.2,
+            step_shorts: steps.3,
             open_menu_idx: None,
             highlighted_item_idx: None,
             menus: NSMenu::default_menu_bar(),
             service_status: "Diensten: FFmpeg OK | Ollama OK | YouTube OK".to_string(),
             zoom_factor: 1.0,
         }
+    }
+
+    /// Constructs a new `StudioShell` with specified theme and design tokens, seeded with realistic sermon data.
+    pub fn new(theme: MacTheme, tokens: StudioThemeTokens) -> Self {
+        let steps = crate::ui::studio_seeder::seed_workflow_steps(&tokens);
+        Self::from_steps(theme, tokens, steps)
+    }
+
+    /// Constructs a new `StudioShell` backed by the live production `sermons.db` catalog and configured media directories.
+    pub fn new_with_paths(theme: MacTheme, tokens: StudioThemeTokens, paths: &PathsConfig) -> Self {
+        let steps = crate::ui::studio_seeder::load_or_seed_workflow_steps(&tokens, paths);
+        Self::from_steps(theme, tokens, steps)
     }
 
     /// Switches the studio appearance mode dynamically and synchronizes egui visuals.
@@ -152,16 +165,33 @@ impl StudioShell {
         self.undo_manager.redo(&mut self.active_tab);
     }
 
-    /// Selects a video from the Step 1 library by `video_id` and synchronizes all studio steps.
-    pub fn select_video_by_id(&mut self, video_id: &str) {
-        if let Some(entry) = self.step_ingest.load_video_by_id(video_id) {
+    /// Synchronizes Steps 2, 3, and 4 from the currently loaded video in Step 1.
+    pub fn sync_steps_from_active_video(&mut self) {
+        if let Some(entry) = self
+            .step_ingest
+            .catalog
+            .iter()
+            .find(|e| e.video_id == self.step_ingest.active_video_id)
+        {
             self.step_audio.zone_split_sec = entry.zone_split_sec as f32;
-            self.step_text.youtube_title = format!(
-                "{} | {} — {}",
-                entry.bible_reference, entry.title, entry.speaker
-            );
+            self.step_text.youtube_title =
+                format!("{} — {}", entry.title_and_scripture(), entry.speaker);
             self.step_shorts.shorts_titles = entry.short_titles.clone();
             self.step_shorts.selected_short_idx = 0;
+            self.step_shorts.source_video_path = self.step_ingest.video_path.clone();
+            self.step_shorts.preview_frame_path = None;
+            self.step_shorts.preview_frame_rgba = None;
+            self.step_shorts.preview_texture = None;
+            self.step_shorts.preview_rx = None;
+            self.step_shorts.is_generating_preview = false;
+            self.step_shorts.gate3_approved = false;
+        }
+    }
+
+    /// Selects a video from the Step 1 library by `video_id` and synchronizes all studio steps.
+    pub fn select_video_by_id(&mut self, video_id: &str) {
+        if self.step_ingest.load_video_by_id(video_id).is_some() {
+            self.sync_steps_from_active_video();
         }
     }
 
@@ -190,6 +220,7 @@ impl StudioShell {
     ) -> Result<ShortHighlightCandidate, KeryxError> {
         let candidate = self.step_ingest.extract_short_from_selected_text()?;
         let _ = self.step_ingest.pending_short_from_text.take();
+        self.step_shorts.source_video_path = self.step_ingest.video_path.clone();
         self.step_shorts.apply_short_candidate(&candidate);
         self.set_active_tab(StudioTab::ShortsStudio);
         Ok(candidate)
@@ -198,32 +229,6 @@ impl StudioShell {
     /// Returns the exact AppKit 24pt budget for the canvas footer.
     pub fn canvas_footer_height(&self) -> f32 {
         self.tokens.canvas_footer_height
-    }
-
-    /// Returns human-readable label for the specified studio tab.
-    pub fn tab_name(&self, tab: StudioTab) -> &'static str {
-        match tab {
-            StudioTab::IngestCut => "1. Ingest & Knip",
-            StudioTab::AudioZones => "2. Audio-Zones & Herstel",
-            StudioTab::TextMetadata => "3. Tekst & YouTube Metadata",
-            StudioTab::ShortsStudio => "4. Shorts Studio & Reels",
-        }
-    }
-
-    /// Handles actions triggered from the command palette or menu bar.
-    pub(crate) fn handle_action(&mut self, action: &str) {
-        match action {
-            "tab.1" => self.set_active_tab(StudioTab::IngestCut),
-            "tab.2" => self.set_active_tab(StudioTab::AudioZones),
-            "tab.3" => self.set_active_tab(StudioTab::TextMetadata),
-            "tab.4" => self.set_active_tab(StudioTab::ShortsStudio),
-            "theme.aqua" => self.set_appearance(MacAppearance::Aqua, None),
-            "theme.anthracite" => self.set_appearance(MacAppearance::Anthracite, None),
-            "theme.dark" => self.set_appearance(MacAppearance::DarkAqua, None),
-            "edit.undo" => self.undo(),
-            "edit.redo" => self.redo(),
-            _ => {}
-        }
     }
 
     /// Renders the complete 3-column Studio Shell window in egui.
@@ -334,10 +339,10 @@ impl StudioShell {
         );
 
         if self.step_ingest.active_video_id != prev_video_id {
-            let vid = self.step_ingest.active_video_id.clone();
-            self.select_video_by_id(&vid);
+            self.sync_steps_from_active_video();
         }
         if let Some(candidate) = self.step_ingest.pending_short_from_text.take() {
+            self.step_shorts.source_video_path = self.step_ingest.video_path.clone();
             self.step_shorts.apply_short_candidate(&candidate);
             tab_to_switch = Some(StudioTab::ShortsStudio);
         }

@@ -6,15 +6,18 @@
 
 use crate::config::ShortsConstraintsConfig;
 use crate::domain::{RedactionMode, ShortDurationFitness, TextVideoLinker};
+use crate::ui::media_preview_worker::{MediaPreviewWorker, Step4PreviewUpdate};
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::theme::StudioThemeTokens;
+use crate::ui::{recv_timeout_arc, try_recv_arc};
 use egui::Ui;
 use egui_macview::{
     MacButtonCell, MacCard, MacSearchField, MacSegmentedControl, MacTableColumn, MacTableView,
     MacTheme, MacTokenField,
 };
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 /// Renders the bidirectional Text <-> Video selector, range indicator, and 1-click fragment action bar.
 pub fn render_transcript_selector_section(
@@ -49,6 +52,19 @@ pub fn render_transcript_selector_section(
     });
 
     ui.add_space(tokens.row_spacing);
+
+    if step.transcript.segments.is_empty() {
+        let empty_msg = format!(
+            "Geen transcript gevonden voor video '{}'. Kies een opname met transcript of start eerst Whisper-transcriptie.",
+            step.active_video_id
+        );
+        MacCard::new()
+            .theme(theme)
+            .show_content(ui, |card_ui, _style| {
+                card_ui.label(egui::RichText::new(empty_msg).color(theme.secondary_label()));
+            });
+        return;
+    }
 
     let matches = step.filtered_transcript_matches();
     let mut table_selection: BTreeSet<usize> = matches
@@ -243,5 +259,55 @@ pub fn render_srt_and_tags_section(
         .placeholder("Voeg #hashtag toe...")
         .theme(theme)
         .show(ui);
+    }
+}
+
+impl StepShortsStudio {
+    fn apply_preview_update(&mut self, update: Step4PreviewUpdate, ctx: Option<&egui::Context>) {
+        self.is_generating_preview = false;
+        match update {
+            Step4PreviewUpdate::Generated {
+                frame_path,
+                frame_rgba,
+            } => {
+                let (w, h) = (frame_rgba.0, frame_rgba.1);
+                self.preview_frame_path = Some(frame_path);
+                if let Some(c) = ctx {
+                    self.preview_texture = Some(MediaPreviewWorker::upload_rgba_texture(
+                        c,
+                        "step4_short_preview",
+                        &frame_rgba,
+                    ));
+                }
+                self.preview_frame_rgba = Some(frame_rgba);
+                self.preview_status_nl = format!("9:16 Preview gerenderd ({w}x{h} px)");
+            }
+            Step4PreviewUpdate::Error(msg) => {
+                self.preview_status_nl = msg;
+            }
+        }
+    }
+
+    /// Polls non-blocking background 9:16 preview updates on each UI frame.
+    pub fn poll_preview_updates(&mut self, ctx: Option<&egui::Context>) {
+        if let Some(upd) = try_recv_arc(&self.preview_rx) {
+            self.apply_preview_update(upd, ctx);
+        }
+        if self.preview_texture.is_none() {
+            if let (Some(c), Some(ref rgba)) = (ctx, &self.preview_frame_rgba) {
+                self.preview_texture = Some(MediaPreviewWorker::upload_rgba_texture(
+                    c,
+                    "step4_short_preview",
+                    rgba,
+                ));
+            }
+        }
+    }
+
+    /// Waits up to `timeout` for the active background 9:16 preview job to complete.
+    pub fn wait_for_preview_updates(&mut self, timeout: Duration, ctx: Option<&egui::Context>) {
+        if let Some(upd) = recv_timeout_arc(&self.preview_rx, timeout) {
+            self.apply_preview_update(upd, ctx);
+        }
     }
 }

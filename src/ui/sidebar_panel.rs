@@ -282,3 +282,31 @@ pub fn render_center_canvas_and_footer(
         .theme(theme)
         .show(&mut footer_ui, footer_rect.width());
 }
+
+impl StudioShell {
+    /// Returns human-readable label for the specified studio tab.
+    pub fn tab_name(&self, tab: StudioTab) -> &'static str {
+        match tab {
+            StudioTab::IngestCut => "1. Ingest & Knip",
+            StudioTab::AudioZones => "2. Audio-Zones & Herstel",
+            StudioTab::TextMetadata => "3. Tekst & YouTube Metadata",
+            StudioTab::ShortsStudio => "4. Shorts Studio & Reels",
+        }
+    }
+
+    /// Handles actions triggered from the command palette or menu bar.
+    pub(crate) fn handle_action(&mut self, action: &str) {
+        match action {
+            "tab.1" => self.set_active_tab(StudioTab::IngestCut),
+            "tab.2" => self.set_active_tab(StudioTab::AudioZones),
+            "tab.3" => self.set_active_tab(StudioTab::TextMetadata),
+            "tab.4" => self.set_active_tab(StudioTab::ShortsStudio),
+            "theme.aqua" => self.set_appearance(MacAppearance::Aqua, None),
+            "theme.anthracite" => self.set_appearance(MacAppearance::Anthracite, None),
+            "theme.dark" => self.set_appearance(MacAppearance::DarkAqua, None),
+            "edit.undo" => self.undo(),
+            "edit.redo" => self.redo(),
+            _ => {}
+        }
+    }
+}

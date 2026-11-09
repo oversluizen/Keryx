@@ -141,11 +141,12 @@ D:\Programmeren\Keryx\
 │       ├── theme.rs                // Tokens, afmetingen & 3-way appearance visuals sync
 │       ├── studio_shell.rs         // egui-macview 3-koloms SplitView (Sidebar, Canvas, Inspector)
 │       ├── step_ingest_cut.rs      // Stap 1 (MacTrimScrubber, Pastorale Censuur / Redactie-tabel)
-│       ├── video_library_panel.rs  // Stap 1 Video-overzicht met zoekbalk & statusfilters
+│       ├── video_library_panel.rs  // Stap 1 Video-overzicht met zoekbalk, statusfilters & live playhead frame
 │       ├── transcript_selector_panel.rs // Stap 1 Interactieve Tekst <-> Video fragmentselector
+│       ├── media_preview_worker.rs // Asynchrone achtergrond-worker voor ffprobe/ffmpeg golfvorm & egui::TextureHandle frames
 │       ├── step_audio_zones.rs     // Stap 2 & Controle 1 (MacLevelIndicator, Zone A/B, Controle 1)
 │       ├── step_text_metadata.rs   // Stap 3 & Controle 2 (Preek .md, YouTube & Podcast RSS/Kanalen)
-│       └── step_shorts_studio.rs   // Stap 4 & Controle 3 (9:16 Preview, 4 Socials, Planning, Camera Focus)
+│       └── step_shorts_studio.rs   // Stap 4 & Controle 3 (9:16 Preview TextureHandle, 4 Socials, Planning, Camera Focus)
 └── tests/
     ├── architecture_guard_tests.rs // Centrale GL-1015 bewaker (0% const, eSLOC, GUI subsystem)
     ├── keryx_core_invariants_tests.rs
@@ -155,7 +156,7 @@ D:\Programmeren\Keryx\
 
 ---
 
-## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-031`)
+## 4. Normatieve Testspecificaties (`TC-KRX-001` .. `TC-KRX-032`)
 
 Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `tests/keryx_core_invariants_tests.rs`, `tests/keryx_services_tests.rs` en `tests/keryx_ui_studio_tests.rs` (`rstest`, `proptest`, `mockall`).
 
@@ -192,3 +193,4 @@ Elke eis hieronder wordt vóór implementatie verankerd als een COTS-test in `te
 | **`TC-KRX-029`** | Bidirectional Video <-> Text Linker & Text-Driven Fragment Selection (`src/domain/text_video_linker.rs`) | `TextVideoLinker` koppelt `WhisperTranscript`-segmenten en woordtimestamps bidirectioneel aan de videotijdlijn: (1) `segment_index_at_time` en `active_word_at_time` voor Time $\rightarrow$ Text; (2) `search_text` voor tekstzoekopdrachten met exacte `[start_sec, end_sec]` sprong-tijdscodes; (3) `resolve_selection` voor het berekenen van het aaneengesloten videobereik `[start_sec, end_sec]`, netto duur, samengevoegde preektekst en woord-begrensde `.srt`-regels uit geselecteerde tekstregels (`BTreeSet<usize>`); (4) 1-klik acties vanuit tekstselectie: `extract_short_from_text_selection` (kernfragment als `ShortHighlightCandidate` met duur-fitness t.o.v. 60..90s / 180s), `redaction_from_text_selection` (directe `RedactionSegment`), en `snap_in_out_to_selection`. |
 | **`TC-KRX-030`** | Live Media Inspector & Frame Preview Extraction (`src/services/media_inspector.rs`) | `MediaInspector` bouwt en parseert `ffprobe -v quiet -print_format json -show_format -show_streams` uitvoer naar `MediaProbeMetadata` (duur, resolutie, video-/audiocodec, samplerate) en genereert deterministische FFmpeg CLI-argumenten voor zowel playhead frame-extractie (`-ss <sec> -i <video> -frames:v 1`) als 9:16 Short preview-extractie op het exacte middelpunt van het geselecteerde tekstfragment. |
 | **`TC-KRX-031`** | Studio UI Integration: Video-Overzicht, Selectiefilters & Interactieve Tekst <-> Video Selector (`src/ui/`) | `StepIngestCut` en `StudioShell` bieden (1) het Video-Overzicht met `MacSearchField`, `MacSegmentedControl` statusfilter (`"Alle"`, `"Nieuw"`, `"In Bewerking"`, `"Gepubliceerd"`) en `MacTableView` (`Datum`, `Titel / Bijbeltekst`, `Spreker`, `Duur`, `Status`) waarmee het aanklikken/selecteren van een video direct de mediapaden, tijdlijn (`MacTrimScrubber`), transcriptie en redacties in de werkruimte laadt; en (2) de Interactieve Tekst $\leftrightarrow$ Video Selector met `MacSearchField`, `MacTableView` (`Tijd`, `Gesproken Tekst`) gekoppeld aan `playhead_sec`, en 1-klik actieknoppen (`"Maak Short van Tekstselectie (Kernfragment)"`, `"Censureer Tekstselectie"`, `"Zet In-punt op Zin"`, `"Zet Uit-punt op Zin"`) die rechtstreeks de tijdlijn, redactietabel en `StepShortsStudio` bijwerken. |
+| **`TC-KRX-032`** | Live Read-Only Database/Folder Catalog Discovery, Real Transcript Loading & Async `ffprobe`/`ffmpeg` Waveform + `egui::TextureHandle` Video Frame Pipeline (`src/storage/catalog_loader.rs`, `src/services/media_inspector.rs`, `src/ui/media_preview_worker.rs`) | (1) `KeryxRepository::open_read_only` en `CatalogLoader::discover_live_catalog` lezen `sermons.db` (`SQLITE_OPEN_READ_ONLY`, ondersteunt zowel productie v2-schema als v3-schema zonder enige schrijfactie of migratie) en verrijken de catalogus met echte `.mp4`-bestanden (`Clips`/`Downloads`) en echte Whisper-transcripten (`Archive/Transcripts` en `Temp/Transcripts`, inclusief WhisperX JSON zonder top-level `language` of met ontbrekende woord-timestamps), met expliciete lege-staat melding wanneer een transcript ontbreekt; (2) `MediaInspector` extraheert echte mediaduur (`ffprobe`), echte 64-bar audiogolfvorm (`compute_waveform_from_pcm_s16le` / `extract_audio_waveform`), een echt 16:9 playhead-frame (Stap 1) en een echt 9:16 samengesteld Short preview-frame (`ShortsCompositor::build_single_input_stack_filter_complex`, Stap 4) naar een temp-map en decodeert deze naar RGBA; (3) `MediaPreviewWorker` voert alle `ffprobe`/`ffmpeg`-aanroepen asynchroon uit buiten de UI-thread en laadt de gedecodeerde RGBA-frames in `egui::TextureHandle` voor weergave in `MacThumbnailCell`, met heldere Nederlandse status-/foutmeldingen wanneer `ffmpeg`/`ffprobe` of het videobestand ontbreekt. |

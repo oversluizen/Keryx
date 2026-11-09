@@ -713,3 +713,70 @@ fn test_tc_krx_030_media_inspector_ffprobe_parser_and_frame_extraction() {
     )
     .is_err());
 }
+
+// ============================================================================
+// TC-KRX-032: Real Waveform Extraction, Single-Input 9:16 Filter & Live MP4 Frame Decode
+// ============================================================================
+
+#[test]
+fn test_tc_krx_032_waveform_extraction_single_input_compositor_and_live_mp4_probe() {
+    // 1. PCM s16le waveform computation
+    let mut pcm_bytes = Vec::new();
+    for i in 0..6400 {
+        let sample: i16 = if i % 200 < 100 { 12000 } else { 2000 };
+        pcm_bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    let bars = MediaInspector::compute_waveform_from_pcm_s16le(&pcm_bytes, 64);
+    assert_eq!(bars.len(), 64);
+    assert!(bars.iter().all(|&b| (0.05..=0.95).contains(&b)));
+
+    // 2. Single-input 9:16 Short stack filter complex (uses [0:v] burned logo, no [1:v] external dependency)
+    let profile = ChurchProfile::load_from_path(Path::new("config/church_profile.json")).unwrap();
+    let single_fc = keryx::domain::ShortsCompositor::build_single_input_stack_filter_complex(
+        &profile,
+        "out",
+        Some(84.0),
+    );
+    assert!(!single_fc.contains("[1:v]"));
+    assert!(single_fc.contains("[0:v]crop=390:185:1520:890"));
+    assert!(single_fc.ends_with("setsar=1:1,setdar=9/16[out]"));
+
+    // 3. Live end-to-end verification against real .mp4 on disk (read-only input, temp output dir)
+    let real_mp4 = Path::new("E:\\SermonProcessor\\Temp\\Clips\\YTXGTFGjgu0_sermon.mp4");
+    if real_mp4.exists() {
+        let probe = MediaInspector::probe_media_file(Path::new("ffprobe"), real_mp4)
+            .expect("Live ffprobe on YTXGTFGjgu0_sermon.mp4 must succeed");
+        assert_relative_eq!(probe.duration_seconds, 3849.0, epsilon = 1.0);
+        assert_eq!(probe.width, 1920);
+        assert_eq!(probe.height, 1080);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let playhead_png = tmp.path().join("live_playhead.png");
+        MediaInspector::execute_video_frame_extract(
+            Path::new("ffmpeg"),
+            real_mp4,
+            2140.0,
+            &playhead_png,
+        )
+        .expect("Live 16:9 playhead frame extraction must succeed");
+        let (pw, ph, prgba) = MediaInspector::decode_image_rgba(&playhead_png)
+            .expect("Extracted playhead PNG must decode to RGBA");
+        assert_eq!((pw, ph), (1920, 1080));
+        assert_eq!(prgba.len(), (1920 * 1080 * 4) as usize);
+
+        let short_png = tmp.path().join("live_short_9x16.png");
+        MediaInspector::execute_short_midpoint_preview(
+            Path::new("ffmpeg"),
+            real_mp4,
+            &single_fc,
+            2120.0,
+            2180.0,
+            &short_png,
+        )
+        .expect("Live 9:16 midpoint preview frame extraction must succeed");
+        let (sw, sh, srgba) = MediaInspector::decode_image_rgba(&short_png)
+            .expect("Extracted 9:16 Short preview PNG must decode to RGBA");
+        assert_eq!((sw, sh), (1080, 1920));
+        assert_eq!(srgba.len(), (1080 * 1920 * 4) as usize);
+    }
+}

@@ -1157,3 +1157,146 @@ fn test_tc_krx_029_bidirectional_text_video_linker_and_fragment_extraction() {
     oob_sel.insert(99);
     assert!(TextVideoLinker::resolve_selection(&transcript, &oob_sel, 32).is_err());
 }
+
+// ============================================================================
+// TC-KRX-032: Read-Only Production DB Catalog & WhisperX Transcript Loader
+// ============================================================================
+
+#[test]
+fn test_tc_krx_032_read_only_production_db_catalog_and_whisperx_transcript_loader() {
+    use keryx::config::PathsConfig;
+    use keryx::services::WhisperTranscriptService;
+    use keryx::storage::CatalogLoader;
+
+    // 1. WhisperX JSON without top-level `language`, without segment `id`, and with words missing `start`/`end`
+    let whisperx_json = r#"{
+        "video_id": "YTXGTFGjgu0",
+        "segment_count": 2,
+        "segments": [
+            {
+                "start": 10.5,
+                "end": 18.0,
+                "text": "Eerste gesproken zin uit de preek.",
+                "words": [
+                    {"word": "Eerste", "start": 10.5, "end": 11.2, "score": 0.91},
+                    {"word": "123"}
+                ]
+            },
+            {
+                "start": 2140.0,
+                "end": 2152.5,
+                "text": "Bij geen van beide! Ik ben de aanvoerder van het leger van de HEER."
+            }
+        ]
+    }"#;
+    let parsed = WhisperTranscriptService::parse_transcript_json(whisperx_json)
+        .expect("WhisperX JSON without language/id/word-ts must parse cleanly");
+    assert_eq!(parsed.language, "nl");
+    assert_eq!(parsed.segments.len(), 2);
+    assert_eq!(parsed.segments[0].id, 1);
+    assert_eq!(parsed.segments[1].id, 2);
+    assert_relative_eq!(parsed.segments[0].words[1].start, 10.5);
+    assert_relative_eq!(parsed.segments[0].words[1].end, 18.0);
+
+    // 2. Simulated production v2 schema (videos.published_at, sermons.speaker_name, bible_passages) opened READ-ONLY
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("sermons_prod_v2.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE videos (
+                video_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                published_at TEXT,
+                status TEXT,
+                local_raw_path TEXT
+            );
+            CREATE TABLE sermons (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                video_id TEXT NOT NULL,
+                speaker_name TEXT,
+                theme TEXT,
+                start_seconds INTEGER,
+                end_seconds INTEGER,
+                clipped_video_path TEXT
+            );
+            CREATE TABLE bible_books (
+                id INTEGER PRIMARY KEY,
+                canonical TEXT NOT NULL
+            );
+            CREATE TABLE bible_passages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sermon_id INTEGER NOT NULL,
+                book_id INTEGER NOT NULL,
+                chapter INTEGER NOT NULL,
+                verse_start INTEGER,
+                verse_end INTEGER
+            );
+            INSERT INTO videos VALUES ('YTXGTFGjgu0', 'Livestream 1 Nov 2026', '2026-11-01T11:30:47Z', 'uploaded', 'E:\\Temp\\YTXGTFGjgu0.mp4');
+            INSERT INTO videos VALUES ('wAg6W4pCWNk', 'Livestream 25 Okt 2026', '2026-10-25T11:16:29Z', 'pending', NULL);
+            INSERT INTO sermons VALUES (1, 'YTXGTFGjgu0', 'Jaco Oversluizen', 'Het eerlijke verhaal over Jozua 6', 1607, 5456, 'E:\\Temp\\YTXGTFGjgu0_sermon.mp4');
+            INSERT INTO bible_books VALUES (6, 'Jozua');
+            INSERT INTO bible_passages VALUES (1, 1, 6, 6, 17, 21);",
+        )
+        .unwrap();
+    }
+
+    let ro_repo = KeryxRepository::open_read_only(&db_path)
+        .expect("Opening production DB in read-only mode must succeed");
+    assert!(
+        ro_repo
+            .insert_video("write_attempt", "Should Fail", "2026-11-09", 100.0, "new")
+            .is_err(),
+        "Read-only repository must reject any SQLite write operation"
+    );
+    assert!(
+        ro_repo.migrate().is_err(),
+        "Read-only repository must reject schema migrations"
+    );
+
+    let entries = ro_repo
+        .list_video_catalog_entries()
+        .expect("Listing production v2 schema entries must succeed");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].video_id, "YTXGTFGjgu0");
+    assert_eq!(entries[0].service_date, "2026-11-01");
+    assert_eq!(entries[0].bible_reference, "Jozua 6:17-21");
+    assert_eq!(entries[0].speaker, "Jaco Oversluizen");
+    assert_relative_eq!(entries[0].duration_sec, 3849.0);
+    assert_eq!(entries[0].status, VideoWorkflowStatus::Published);
+    assert_eq!(entries[1].video_id, "wAg6W4pCWNk");
+    assert_eq!(entries[1].status, VideoWorkflowStatus::NewRaw);
+
+    // 3. Live production DB + Transcript discovery if present on this workstation
+    let prod_db = Path::new("D:/SermonProcessor/db/sermons.db");
+    if prod_db.exists() {
+        let paths = PathsConfig {
+            database_path: "D:/SermonProcessor/db/sermons.db".to_string(),
+            temp_downloads_dir: "E:/SermonProcessor/Temp/Downloads".to_string(),
+            temp_audio_dir: "E:/SermonProcessor/Temp/Audio".to_string(),
+            temp_clips_dir: "E:/SermonProcessor/Temp/Clips".to_string(),
+            output_podcast_dir: "E:/SermonProcessor/Output/Podcast".to_string(),
+            output_shorts_dir: "E:/SermonProcessor/Output/Shorts".to_string(),
+            archive_transcripts_dir: "D:/SermonProcessor/Archive/Transcripts".to_string(),
+            church_profile_path: "config/church_profile.json".to_string(),
+        };
+        let live_catalog = CatalogLoader::discover_live_catalog(&paths)
+            .expect("Live catalog discovery from sermons.db must succeed");
+        assert!(live_catalog.len() >= 200);
+        assert!(
+            live_catalog.iter().any(|e| e.video_id == "Ohzf-mdaWGM"),
+            "Hyphenated DB video_id Ohzf-mdaWGM must be present"
+        );
+        assert!(
+            !live_catalog.iter().any(|e| e.video_id == "Ohzf_mdaWGM"),
+            "Underscore clip file Ohzf_mdaWGM_sermon.mp4 must not create a duplicate catalog entry"
+        );
+        let jozua = live_catalog
+            .iter()
+            .find(|e| e.video_id == "YTXGTFGjgu0")
+            .expect("YTXGTFGjgu0 must exist in live catalog");
+        let loaded_tx = CatalogLoader::load_transcript_for_entry(jozua, Some(&paths))
+            .expect("Real transcript for YTXGTFGjgu0 must load from disk");
+        assert_eq!(loaded_tx.segments.len(), 447);
+    }
+}

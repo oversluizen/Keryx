@@ -1,7 +1,7 @@
 //! Step 1: Video Library Overview, Ingest, Cut, Bidirectional Text <-> Video Selector & Pastoral Redaction.
 //!
 //! Normative References:
-//! - SPEC-001 `TC-KRX-019`, `TC-KRX-027`, `TC-KRX-028`, `TC-KRX-029` & `TC-KRX-031`
+//! - SPEC-001 `TC-KRX-019`, `TC-KRX-027`, `TC-KRX-028`, `TC-KRX-029`, `TC-KRX-031` & `TC-KRX-032`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
 use crate::config::ShortsConstraintsConfig;
@@ -11,7 +11,8 @@ use crate::domain::{
 };
 use crate::error::KeryxError;
 use crate::services::WhisperTranscript;
-use crate::ui::theme::StudioThemeTokens;
+use crate::ui::media_preview_worker::Step1MediaUpdate;
+use crate::ui::theme::{generate_sample_sermon_waveform, StudioThemeTokens};
 use crate::ui::transcript_selector_panel::render_transcript_selector_section;
 use crate::ui::video_library_panel::{
     render_redaction_section, render_timeline_scrubber_section, render_video_library_section,
@@ -19,9 +20,10 @@ use crate::ui::video_library_panel::{
 use egui::Ui;
 use egui_macview::MacTheme;
 use std::collections::BTreeSet;
+use std::sync::{mpsc, Arc, Mutex};
 
 /// Step 1 State and Controller: Video library, source media ingest, bidirectional text-video selection, and pastoral redaction.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct StepIngestCut {
     /// Video library catalog entries.
     pub catalog: Vec<VideoCatalogEntry>,
@@ -31,9 +33,9 @@ pub struct StepIngestCut {
     pub selected_video_row: BTreeSet<usize>,
     /// Currently loaded YouTube / media video ID.
     pub active_video_id: String,
-    /// Relative or absolute path to the sermon transcript markdown file.
+    /// Relative or absolute path to the sermon transcript file.
     pub script_path: String,
-    /// Path to the raw full-length video file.
+    /// Path to the raw or clipped video file.
     pub video_path: String,
     /// Start boundary in seconds for the trimmed sermon segment.
     pub in_point_sec: f32,
@@ -45,6 +47,19 @@ pub struct StepIngestCut {
     pub duration_sec: f32,
     /// Temporal boundary where audio shifts from ClosedMic to OpenMic.
     pub zone_split_sec: f32,
+    /// Active normalized 64-bar audio waveform profile for the trim scrubber.
+    pub waveform_samples: Vec<f32>,
+    /// Filesystem path to the extracted 16:9 playhead frame PNG, if extracted.
+    pub playhead_frame_path: Option<String>,
+    /// Decoded `(width, height, rgba8)` playhead frame pixels.
+    pub playhead_frame_rgba: Option<(u32, u32, Vec<u8>)>,
+    /// Uploaded `egui::TextureHandle` for the 16:9 playhead preview cell.
+    pub playhead_texture: Option<egui::TextureHandle>,
+    /// Clear Dutch status or error message for `ffprobe`/`ffmpeg` inspection.
+    pub media_status_nl: String,
+    /// Whether an asynchronous `ffprobe`/`ffmpeg` job is currently running.
+    pub is_inspecting_media: bool,
+    pub(crate) media_rx: Option<Arc<Mutex<mpsc::Receiver<Step1MediaUpdate>>>>,
     /// Synchronized Whisper transcript for bidirectional video <-> text selection.
     pub transcript: WhisperTranscript,
     /// Search query inside the spoken sermon transcript.
@@ -88,6 +103,13 @@ impl StepIngestCut {
             playhead_sec: in_point_sec,
             duration_sec,
             zone_split_sec: 0.0,
+            waveform_samples: generate_sample_sermon_waveform(),
+            playhead_frame_path: None,
+            playhead_frame_rgba: None,
+            playhead_texture: None,
+            media_status_nl: "Gereed voor media-inspectie".to_string(),
+            is_inspecting_media: false,
+            media_rx: None,
             transcript: WhisperTranscript {
                 language: "nl".to_string(),
                 segments: Vec::new(),
@@ -119,25 +141,14 @@ impl StepIngestCut {
         self.library_filter.search_query = query.into();
     }
 
-    /// Loads a video entry from `catalog` by its `video_id` into Step 1 state.
+    /// Loads a video entry from `catalog` by its `video_id` into Step 1 state, loading real transcripts and spawning async media inspection if on disk.
     pub fn load_video_by_id(&mut self, video_id: &str) -> Option<VideoCatalogEntry> {
-        let entry = self
+        let mut entry = self
             .catalog
             .iter()
             .find(|e| e.video_id == video_id)?
             .clone();
-        self.active_video_id = entry.video_id.clone();
-        self.video_path = entry.video_path.clone();
-        self.script_path = entry.script_path.clone();
-        self.duration_sec = entry.duration_sec as f32;
-        self.in_point_sec = entry.in_point_sec as f32;
-        self.out_point_sec = entry.out_point_sec as f32;
-        self.playhead_sec = entry.in_point_sec as f32;
-        self.zone_split_sec = entry.zone_split_sec as f32;
-        self.transcript = entry.transcript.clone();
-        self.redactions = entry.redactions.clone();
-        self.selected_transcript_segments.clear();
-        self.selected_redaction_row.clear();
+        self.reset_and_inspect_loaded_video(&mut entry);
         Some(entry)
     }
 
@@ -151,7 +162,7 @@ impl StepIngestCut {
         TextVideoLinker::search_text(&self.transcript, &self.transcript_search_query)
     }
 
-    /// Selects one or more transcript segment indices and jumps `playhead_sec` to the selection start.
+    /// Selects one or more transcript segment indices, jumps `playhead_sec` to the selection start, and triggers frame update if video exists.
     pub fn select_transcript_segments(&mut self, indices: BTreeSet<usize>) {
         self.selected_transcript_segments = indices;
         if let Ok((start_sec, _)) = TextVideoLinker::snap_in_out_to_selection(
@@ -159,6 +170,7 @@ impl StepIngestCut {
             &self.selected_transcript_segments,
         ) {
             self.playhead_sec = start_sec as f32;
+            self.trigger_frame_if_idle();
         }
     }
 
@@ -224,6 +236,7 @@ impl StepIngestCut {
         }
         self.in_point_sec = candidate_in;
         self.playhead_sec = self.in_point_sec;
+        self.trigger_frame_if_idle();
         Ok(self.in_point_sec)
     }
 
@@ -242,6 +255,7 @@ impl StepIngestCut {
         }
         self.out_point_sec = candidate_out;
         self.playhead_sec = self.out_point_sec;
+        self.trigger_frame_if_idle();
         Ok(self.out_point_sec)
     }
 
@@ -263,8 +277,7 @@ impl StepIngestCut {
         mode: RedactionMode,
         reason: impl Into<String>,
     ) -> Result<(), KeryxError> {
-        let s64 = start_sec as f64;
-        let e64 = end_sec as f64;
+        let (s64, e64) = (start_sec as f64, end_sec as f64);
         let mut candidate: Vec<RedactionSegment> = self
             .redactions
             .iter()
@@ -305,8 +318,12 @@ impl StepIngestCut {
         )
     }
 
-    /// Renders Step 1: Video Library, Timeline Scrubber, Interactive Text <-> Video Selector, and Pastoral Redaction.
+    /// Renders Step 1: Video Library, Timeline Scrubber + Live Frame Preview, Interactive Text <-> Video Selector, and Pastoral Redaction.
     pub fn show(&mut self, ui: &mut Ui, theme: &MacTheme, tokens: &StudioThemeTokens) {
+        self.poll_media_updates(Some(ui.ctx()));
+        if self.is_inspecting_media {
+            ui.ctx().request_repaint();
+        }
         render_video_library_section(self, ui, theme, tokens);
         ui.add_space(tokens.panel_padding);
         render_timeline_scrubber_section(self, ui, theme, tokens);

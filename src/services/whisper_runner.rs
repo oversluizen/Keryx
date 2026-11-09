@@ -6,14 +6,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
+fn default_language_nl() -> String {
+    "nl".to_string()
+}
+
 /// Individual word with exact start and end timestamps from Whisper alignment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WhisperWord {
     /// Transcribed word string.
     pub word: String,
     /// Absolute start timestamp in seconds.
+    #[serde(default)]
     pub start: f64,
     /// Absolute end timestamp in seconds.
+    #[serde(default)]
     pub end: f64,
 }
 
@@ -21,6 +27,7 @@ pub struct WhisperWord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WhisperSegment {
     /// Unique segment index identifier.
+    #[serde(default)]
     pub id: u32,
     /// Segment start timestamp in seconds.
     pub start: f64,
@@ -37,6 +44,7 @@ pub struct WhisperSegment {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WhisperTranscript {
     /// Detected or configured spoken language code.
+    #[serde(default = "default_language_nl")]
     pub language: String,
     /// Chronological list of transcribed segments.
     pub segments: Vec<WhisperSegment>,
@@ -62,9 +70,24 @@ pub trait WhisperServiceTrait: Send + Sync {
 pub struct WhisperTranscriptService;
 
 impl WhisperTranscriptService {
-    /// Deserializes a Whisper JSON transcript string.
+    /// Deserializes a Whisper or WhisperX JSON transcript string, normalizing omitted segment IDs and word timestamps.
     pub fn parse_transcript_json(json_str: &str) -> Result<WhisperTranscript, KeryxError> {
-        let transcript: WhisperTranscript = serde_json::from_str(json_str)?;
+        let mut transcript: WhisperTranscript = serde_json::from_str(json_str)?;
+        if transcript.language.trim().is_empty() {
+            transcript.language = default_language_nl();
+        }
+        let all_zero_ids = transcript.segments.iter().all(|s| s.id == 0);
+        for (idx, seg) in transcript.segments.iter_mut().enumerate() {
+            if all_zero_ids || (seg.id == 0 && idx > 0) {
+                seg.id = (idx + 1) as u32;
+            }
+            for w in &mut seg.words {
+                if w.start <= 0.0 && w.end <= 0.0 && seg.end > 0.0 {
+                    w.start = seg.start;
+                    w.end = seg.end;
+                }
+            }
+        }
         Ok(transcript)
     }
 

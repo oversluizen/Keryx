@@ -1,9 +1,10 @@
 //! SQLite repository providing data access and transactions.
 
-use crate::domain::{VideoCatalogEntry, VideoWorkflowStatus};
+use crate::domain::VideoCatalogEntry;
 use crate::error::KeryxError;
+use crate::storage::catalog_loader::CatalogLoader;
 use crate::storage::schema_v3::migrate_to_v3;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -66,6 +67,15 @@ impl KeryxRepository {
     /// Opens or creates a SQLite database at the specified file path.
     pub fn open(path: &Path) -> Result<Self, KeryxError> {
         let conn = Connection::open(path)?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    /// Opens an existing SQLite database in strict read-only mode (`SQLITE_OPEN_READ_ONLY`).
+    pub fn open_read_only(path: &Path) -> Result<Self, KeryxError> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -304,48 +314,9 @@ impl KeryxRepository {
         Ok(conn.last_insert_rowid())
     }
 
-    /// Lists all [`VideoCatalogEntry`] rows stored in `videos` and `sermons`.
+    /// Lists all [`VideoCatalogEntry`] rows stored in `videos` and `sermons` (supports both v2 and v3 schemas).
     pub fn list_video_catalog_entries(&self) -> Result<Vec<VideoCatalogEntry>, KeryxError> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT v.video_id, s.id, COALESCE(s.service_date, v.upload_date, ''),
-                    v.title, COALESCE(s.bible_reference, ''), COALESCE(s.speaker, ''),
-                    COALESCE(v.duration_seconds, 0.0), COALESCE(v.description, 'in_review')
-             FROM videos v
-             LEFT JOIN sermons s ON s.video_id = v.video_id
-             ORDER BY COALESCE(s.service_date, v.upload_date, '') DESC",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            let vid: String = row.get(0)?;
-            let sermon_id: Option<i64> = row.get(1)?;
-            let date: String = row.get(2)?;
-            let title: String = row.get(3)?;
-            let bible_ref: String = row.get(4)?;
-            let speaker: String = row.get(5)?;
-            let dur: f64 = row.get(6)?;
-            let status_str: String = row.get(7)?;
-            let mut entry = VideoCatalogEntry::new(
-                &vid,
-                date,
-                title,
-                bible_ref,
-                speaker,
-                "",
-                dur,
-                0.0,
-                dur,
-                dur * 0.5,
-                VideoWorkflowStatus::from_db_str(&status_str),
-                format!("D:\\Video\\{vid}_raw.mp4"),
-                "",
-            );
-            entry.sermon_id = sermon_id;
-            Ok(entry)
-        })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        CatalogLoader::query_catalog_entries(&conn)
     }
 }

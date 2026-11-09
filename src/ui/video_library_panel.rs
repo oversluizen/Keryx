@@ -10,8 +10,8 @@ use crate::ui::theme::StudioThemeTokens;
 use egui::Ui;
 use egui_macview::{
     MacButtonCell, MacCard, MacInputCell, MacPathComponent, MacPathControl, MacPopUpButton,
-    MacSearchField, MacSegmentedControl, MacTableColumn, MacTableView, MacTheme, MacTimelineZone,
-    MacTrimScrubber,
+    MacSearchField, MacSegmentedControl, MacTableColumn, MacTableView, MacTheme, MacThumbnailCell,
+    MacTimelineZone, MacTrimScrubber,
 };
 
 /// Renders the Video Library Overview with search bar, workflow status filter, and interactive selection table.
@@ -258,7 +258,7 @@ pub fn render_timeline_scrubber_section(
         &mut out_sec,
         &mut playhead_sec,
     )
-    .waveform(&tokens.sample_waveform)
+    .waveform(&step.waveform_samples)
     .zones(&zones)
     .height(tokens.scrubber_height)
     .theme(theme)
@@ -270,7 +270,36 @@ pub fn render_timeline_scrubber_section(
     step.playhead_sec = playhead_sec as f32;
     if (step.playhead_sec - prev_playhead).abs() > f32::EPSILON {
         step.sync_transcript_to_playhead();
+        step.trigger_frame_if_idle();
     }
+
+    ui.add_space(tokens.row_spacing);
+    ui.horizontal(|prev_ui| {
+        let tex_id = step.playhead_texture.as_ref().map(|t| t.id());
+        let uv_rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        MacThumbnailCell::new()
+            .theme(theme)
+            .size(egui::Vec2::new(
+                tokens.short_preview_height,
+                tokens.short_preview_width,
+            ))
+            .custom_draw(move |painter, inner_rect| {
+                if let Some(id) = tex_id {
+                    painter.image(id, inner_rect, uv_rect, egui::Color32::WHITE);
+                }
+            })
+            .show(prev_ui);
+        prev_ui.vertical(|info_ui| {
+            info_ui
+                .label(egui::RichText::new(&step.media_status_nl).color(theme.secondary_label()));
+            let inspect_btn = MacButtonCell::new("Inspecteer Video & Ververs Frame op Playhead")
+                .enabled(!step.is_inspecting_media)
+                .theme(theme);
+            if info_ui.add(inspect_btn).clicked() {
+                step.spawn_media_inspection();
+            }
+        });
+    });
 
     ui.add_space(tokens.row_spacing);
     let summary_text = format!(

@@ -698,3 +698,147 @@ fn test_tc_krx_031_studio_ui_video_library_filters_and_interactive_text_video_se
     });
     full_out.textures_delta.clear();
 }
+
+/// TC-KRX-032: End-to-End Live Catalog Discovery, Real Transcript Selection,
+/// Asynchronous Background FFprobe/FFmpeg Inspection, Waveform & `egui::TextureHandle` Rendering.
+#[test]
+fn test_tc_krx_032_live_studio_catalog_async_media_worker_and_texture_handles() {
+    let ctx = Context::default();
+    let theme = MacTheme::new(MacAppearance::Anthracite);
+    let tokens = StudioThemeTokens::default();
+    let config = keryx::config::KeryxConfig::load_from_path(std::path::Path::new(
+        "config/keryx_config.json",
+    ))
+    .expect("keryx_config.json must load");
+
+    // 1. Missing video file produces a clear Dutch error message off-thread without blocking UI
+    let mut missing_step = StepIngestCut::new(
+        "nonexistent_script.md",
+        "D:\\NonExistent\\missing_video.mp4",
+        0.0,
+        100.0,
+        100.0,
+    );
+    missing_step.spawn_media_inspection();
+    missing_step.wait_for_media_updates(std::time::Duration::from_secs(5), Some(&ctx));
+    assert!(!missing_step.is_inspecting_media);
+    assert!(
+        missing_step.media_status_nl.contains("niet gevonden")
+            || missing_step.media_status_nl.contains("Fout"),
+        "Missing media file must report clear Dutch error status, got: {}",
+        missing_step.media_status_nl
+    );
+
+    // 2. Live production DB + real transcript + real .mp4 video frame & waveform pipeline
+    let prod_db = std::path::Path::new(&config.paths.database_path);
+    let real_mp4 = std::path::Path::new("E:\\SermonProcessor\\Temp\\Clips\\YTXGTFGjgu0_sermon.mp4");
+    if prod_db.exists() && real_mp4.exists() {
+        let mut shell = StudioShell::new_with_paths(theme, tokens, &config.paths);
+        assert!(
+            shell.step_ingest.catalog.len() >= 200,
+            "StudioShell::new_with_paths must load real sermons/videos from sermons.db"
+        );
+
+        // Rapidly switch from YTXGTFGjgu0 (while background inspection is in flight) to wAg6W4pCWNk (no local MP4)
+        shell.select_video_by_id("wAg6W4pCWNk");
+        assert!(
+            !shell.step_ingest.is_inspecting_media,
+            "Switching to a video without a local MP4 must cancel any in-flight inspection"
+        );
+        assert!(
+            shell.step_ingest.transcript.segments.is_empty(),
+            "Video without transcript file on disk must have empty transcript segments"
+        );
+        shell.step_ingest.poll_media_updates(Some(&ctx));
+        assert!(
+            shell.step_ingest.playhead_texture.is_none(),
+            "Stale background job from previous video must never pollute the newly selected video"
+        );
+        run_ui_pass(&ctx, |ui| {
+            shell.show(ui);
+        });
+
+        // Select Fbo_djI4Knk (DB duration 0.0, real WhisperX transcript on disk) -> fallback duration & out_point must allow immediate snap/redaction
+        if shell
+            .step_ingest
+            .catalog
+            .iter()
+            .any(|e| e.video_id == "Fbo_djI4Knk")
+        {
+            shell.select_video_by_id("Fbo_djI4Knk");
+            assert!(
+                shell.step_ingest.duration_sec > 1000.0 && shell.step_ingest.out_point_sec > 1000.0,
+                "Transcript segment bounds must initialize fallback duration/out_point when DB duration is 0"
+            );
+            shell
+                .step_ingest
+                .select_transcript_segments(std::iter::once(1).collect());
+            shell
+                .step_ingest
+                .snap_in_point_to_selected_text()
+                .expect("Snapping In-point on transcribed video must succeed immediately");
+        }
+
+        // Select YTXGTFGjgu0 -> loads real 447-segment transcript and spawns async media inspection at 0.0s
+        shell.select_video_by_id("YTXGTFGjgu0");
+        assert_eq!(shell.step_ingest.transcript.segments.len(), 447);
+
+        // Immediately search & select "geen van beide" (Jozua 5 climax) while 0.0s inspection is still in flight
+        shell
+            .step_ingest
+            .set_transcript_search_query("geen van beide");
+        let real_matches = shell.step_ingest.filtered_transcript_matches();
+        assert!(
+            !real_matches.is_empty(),
+            "Real transcript must contain 'geen van beide' climax segment"
+        );
+        let key_idx = real_matches[0].segment_index;
+        let mut short_sel = std::collections::BTreeSet::new();
+        short_sel.insert(key_idx);
+        if key_idx + 1 < shell.step_ingest.transcript.segments.len() {
+            short_sel.insert(key_idx + 1);
+        }
+        shell.step_ingest.select_transcript_segments(short_sel);
+        assert!(shell.step_ingest.playhead_sec > 2000.0);
+
+        // A single wait_for_media_updates must complete BOTH the initial probe/waveform AND the chained frame extract at 2473s!
+        shell
+            .step_ingest
+            .wait_for_media_updates(std::time::Duration::from_secs(15), Some(&ctx));
+        assert_eq!(shell.step_ingest.duration_sec, 3849.0);
+        assert_eq!(shell.step_ingest.waveform_samples.len(), 64);
+        assert!(
+            shell.step_ingest.playhead_texture.is_some(),
+            "Step 1 must upload a real egui::TextureHandle for the playhead video frame"
+        );
+        let expected_suffix = format!("{:.0}s.png", shell.step_ingest.playhead_sec);
+        assert!(
+            shell
+                .step_ingest
+                .playhead_frame_path
+                .as_deref()
+                .unwrap_or_default()
+                .contains(&expected_suffix),
+            "Selecting the key sermon sentence while inspection is in flight must automatically chain and extract the real video frame at {}, got {:?}",
+            expected_suffix,
+            shell.step_ingest.playhead_frame_path
+        );
+        shell
+            .extract_short_from_selected_text()
+            .expect("Extracting Short from real transcript selection must succeed");
+        assert_eq!(shell.active_tab, StudioTab::ShortsStudio);
+
+        shell
+            .step_shorts
+            .wait_for_preview_updates(std::time::Duration::from_secs(15), Some(&ctx));
+        assert!(
+            shell.step_shorts.preview_texture.is_some(),
+            "Step 4 must upload a real 9:16 egui::TextureHandle for the Short preview frame"
+        );
+
+        let mut full_out = ctx.run_ui(RawInput::default(), |ui| {
+            shell.show(ui);
+        });
+        full_out.textures_delta.clear();
+    }
+}
