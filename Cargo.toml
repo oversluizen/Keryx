@@ -22,6 +22,15 @@ statig = "0.3"
 undo = "0.52"
 approx = "0.5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+ureq = { version = "2.12", features = ["json"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+url = "2.5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 
 [dev-dependencies]
 rstest = "0.24"
@@ -44,3 +53,7 @@ path = "tests/keryx_services_tests.rs"
 [[test]]
 name = "keryx_ui_studio_tests"
 path = "tests/keryx_ui_studio_tests.rs"
+
+[[test]]
+name = "keryx_youtube_tests"
+path = "tests/keryx_youtube_tests.rs"

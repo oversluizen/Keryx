@@ -56,4 +56,8 @@ pub enum KeryxError {
     /// YouTube OAuth or API communication failure.
     #[error("YouTube service error: {0}")]
     YouTube(String),
+
+    /// No usable OAuth credential: a (browser) login is required before continuing.
+    #[error("YouTube login vereist: {0}")]
+    AuthRequired(String),
 }

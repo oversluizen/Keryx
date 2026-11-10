@@ -26,6 +26,12 @@ pub struct KeryxConfig {
     pub youtube_oauth: YouTubeOAuthConfig,
     /// User interface appearance and surface tokens.
     pub ui: UiConfig,
+    /// YouTube Data API endpoints, OAuth login, quota costs and upload privacy policy.
+    #[serde(default)]
+    pub youtube_api: crate::config::YouTubeApiConfig,
+    /// Write policy (backups, busy timeout) for the shared production `sermons.db`.
+    #[serde(default)]
+    pub production_db: crate::config::ProductionDbConfig,
 }
 
 /// Directory and file storage configuration.
@@ -277,6 +283,7 @@ impl KeryxConfig {
             ));
         }
         self.ui.validate()?;
+        self.youtube_api.validate()?;
         Ok(())
     }
 }

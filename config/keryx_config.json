@@ -68,6 +68,26 @@
     ],
     "max_tags_total_chars": 500
   },
+  "youtube_api": {
+    "upload_privacy_status": "private",
+    "client_secrets_path": null,
+    "token_expiry_skew_seconds": 60,
+    "http_timeout_seconds": 30,
+    "upload_timeout_seconds": 3600,
+    "login_timeout_seconds": 300,
+    "page_size": 50,
+    "max_playlist_pages": 40,
+    "upload_max_resume_attempts": 5,
+    "quota_cost_list": 1,
+    "quota_cost_update": 50,
+    "quota_cost_upload": 1600,
+    "yt_dlp_binary": "yt-dlp",
+    "yt_dlp_format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"
+  },
+  "production_db": {
+    "backup_dir": "D:/SermonProcessor/db/backups",
+    "busy_timeout_ms": 5000
+  },
   "ui": {
     "default_appearance": "anthracite"
   }

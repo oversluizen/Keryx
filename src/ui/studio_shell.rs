@@ -7,6 +7,7 @@
 use crate::config::PathsConfig;
 use crate::domain::ShortHighlightCandidate;
 use crate::error::KeryxError;
+use crate::services::ServiceStatusReport;
 use crate::ui::inspector_panel::{render_inspector_panel, InspectorParams};
 pub use crate::ui::sidebar_panel::format_tracked_small_caps;
 use crate::ui::sidebar_panel::{
@@ -17,11 +18,15 @@ use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
 use crate::ui::theme::StudioThemeTokens;
+use crate::ui::youtube_hub::YouTubeHub;
 use egui::{Align, Layout};
 use egui_macview::{
     theme::{MacAppearance, MacTheme, WindowControlsStyle},
     MacCommandPalette, MacSplitOrientation, MacSplitView, MacToastManager, NSMenu, NSUndoManager,
 };
+
+/// Repaint interval while YouTube/DB/download worker jobs are running.
+const HUB_POLL_INTERVAL_MS: u64 = 200;
 
 /// Active workflow step or studio view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +81,8 @@ pub struct StudioShell {
     pub menus: Vec<NSMenu>,
     /// Background service connectivity status.
     pub service_status: String,
+    /// Live YouTube connection, service probes and background YouTube/DB jobs.
+    pub youtube: YouTubeHub,
     /// Canvas viewport zoom factor.
     pub zoom_factor: f32,
 }
@@ -116,7 +123,8 @@ impl StudioShell {
             open_menu_idx: None,
             highlighted_item_idx: None,
             menus: NSMenu::default_menu_bar(),
-            service_status: "Diensten: FFmpeg OK | Ollama OK | YouTube OK".to_string(),
+            service_status: ServiceStatusReport::checking().status_line(),
+            youtube: YouTubeHub::new(),
             zoom_factor: 1.0,
         }
     }
@@ -131,38 +139,6 @@ impl StudioShell {
     pub fn new_with_paths(theme: MacTheme, tokens: StudioThemeTokens, paths: &PathsConfig) -> Self {
         let steps = crate::ui::studio_seeder::load_or_seed_workflow_steps(&tokens, paths);
         Self::from_steps(theme, tokens, steps)
-    }
-
-    /// Switches the studio appearance mode dynamically and synchronizes egui visuals.
-    pub fn set_appearance(&mut self, appearance: MacAppearance, ctx: Option<&egui::Context>) {
-        self.theme =
-            MacTheme::new(appearance).with_window_controls_style(self.window_controls_style);
-        self.appearance_idx = match appearance {
-            MacAppearance::Aqua => 0,
-            MacAppearance::Anthracite => 1,
-            MacAppearance::DarkAqua => 2,
-        };
-        if let Some(ctx) = ctx {
-            self.theme.apply_to_egui(ctx);
-        }
-    }
-
-    /// Sets the active tab, recording the previous state in the undo stack.
-    pub fn set_active_tab(&mut self, tab: StudioTab) {
-        if self.active_tab != tab {
-            self.undo_manager.push_snapshot(self.active_tab);
-            self.active_tab = tab;
-        }
-    }
-
-    /// Reverts to the previous tab state via the undo manager.
-    pub fn undo(&mut self) {
-        self.undo_manager.undo(&mut self.active_tab);
-    }
-
-    /// Re-applies the reverted tab state via the undo manager.
-    pub fn redo(&mut self) {
-        self.undo_manager.redo(&mut self.active_tab);
     }
 
     /// Synchronizes Steps 2, 3, and 4 from the currently loaded video in Step 1.
@@ -189,25 +165,6 @@ impl StudioShell {
     pub fn select_video_by_id(&mut self, video_id: &str) {
         if self.step_ingest.load_video_by_id(video_id).is_some() {
             self.sync_steps_from_active_video();
-        }
-    }
-
-    /// Formats the active sermon metadata summary for the right-hand Inspector pane.
-    pub fn active_sermon_details(&self) -> String {
-        match self
-            .step_ingest
-            .catalog
-            .iter()
-            .find(|e| e.video_id == self.step_ingest.active_video_id)
-        {
-            Some(e) => format!(
-                "Datum: {}\nSpreker: {}\nTekst: {}\nBron: {}",
-                e.service_date,
-                e.speaker,
-                e.title_and_scripture(),
-                e.video_id
-            ),
-            None => format!("Bron: {}", self.step_ingest.active_video_id),
         }
     }
 
@@ -253,7 +210,14 @@ impl StudioShell {
 
         let active_tab = self.active_tab;
         let tab_name = self.tab_name(active_tab);
+        self.youtube.poll();
+        if self.youtube.is_busy() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(HUB_POLL_INTERVAL_MS));
+        }
+        self.service_status = self.youtube.report.status_line();
         let service_status = self.service_status.clone();
+        let services_ok = self.youtube.report.all_ok();
         let zoom_factor = self.zoom_factor;
 
         let prev_video_id = self.step_ingest.active_video_id.clone();
@@ -270,6 +234,7 @@ impl StudioShell {
         let step_audio = &mut self.step_audio;
         let step_text = &mut self.step_text;
         let step_shorts = &mut self.step_shorts;
+        let youtube = &mut self.youtube;
 
         let mut do_undo = false;
         let mut do_redo = false;
@@ -293,6 +258,7 @@ impl StudioShell {
                     &tokens,
                     active_tab,
                     &service_status,
+                    services_ok,
                     &mut tab_to_switch,
                 );
             },
@@ -319,6 +285,7 @@ impl StudioShell {
                             step_audio,
                             step_text,
                             step_shorts,
+                            youtube,
                         );
                     },
                     |inspector_ui| {
@@ -339,6 +306,9 @@ impl StudioShell {
             self.sync_steps_from_active_video();
         }
         for msg in self.step_ingest.pending_toasts.drain(..) {
+            self.toast_manager.error(&msg);
+        }
+        for msg in self.youtube.pending_toasts.drain(..) {
             self.toast_manager.error(&msg);
         }
         if let Some(candidate) = self.step_ingest.pending_short_from_text.take() {

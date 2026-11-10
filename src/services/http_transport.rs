@@ -1,0 +1,272 @@
+//! Minimal blocking HTTP abstraction for Google OAuth and the YouTube Data API (`TC-KRX-034`).
+//!
+//! All network traffic goes through [`HttpTransport`] so tests use fakes and never need real
+//! credentials. `Debug` output of requests redacts the `Authorization` header and every form
+//! value, because form bodies carry refresh tokens and client secrets.
+
+use crate::error::KeryxError;
+use std::fmt;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// HTTP verbs used by Keryx.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpMethod {
+    /// `GET`
+    Get,
+    /// `POST`
+    Post,
+    /// `PUT`
+    Put,
+}
+
+impl HttpMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+        }
+    }
+}
+
+/// Request body variants.
+#[derive(Clone, PartialEq)]
+pub enum HttpBody {
+    /// No body.
+    Empty,
+    /// `application/x-www-form-urlencoded` fields.
+    Form(Vec<(String, String)>),
+    /// `application/json` document.
+    Json(serde_json::Value),
+    /// A byte range of a local file (resumable uploads).
+    FileRange {
+        /// Source file.
+        path: PathBuf,
+        /// First byte to send.
+        offset: u64,
+        /// Number of bytes to send.
+        length: u64,
+    },
+}
+
+/// Outgoing HTTP request.
+#[derive(Clone, PartialEq)]
+pub struct HttpRequest {
+    /// HTTP verb.
+    pub method: HttpMethod,
+    /// Absolute URL including query string (never contains secrets).
+    pub url: String,
+    /// Extra headers.
+    pub headers: Vec<(String, String)>,
+    /// Body payload.
+    pub body: HttpBody,
+}
+
+impl HttpRequest {
+    /// Creates a request without body.
+    pub fn new(method: HttpMethod, url: impl Into<String>) -> Self {
+        Self {
+            method,
+            url: url.into(),
+            headers: Vec::new(),
+            body: HttpBody::Empty,
+        }
+    }
+
+    /// Creates a form-encoded `POST`.
+    pub fn post_form(url: impl Into<String>, fields: Vec<(String, String)>) -> Self {
+        Self {
+            body: HttpBody::Form(fields),
+            ..Self::new(HttpMethod::Post, url)
+        }
+    }
+
+    /// Creates a JSON request.
+    pub fn json(method: HttpMethod, url: impl Into<String>, value: serde_json::Value) -> Self {
+        Self {
+            body: HttpBody::Json(value),
+            ..Self::new(method, url)
+        }
+    }
+
+    /// Adds a header.
+    pub fn with_header(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.headers.push((name.to_string(), value.into()));
+        self
+    }
+
+    /// Adds an `Authorization: Bearer` header.
+    pub fn with_bearer(self, access_token: &str) -> Self {
+        self.with_header("Authorization", format!("Bearer {access_token}"))
+    }
+
+    /// Returns the first header value matching `name` (case-insensitive).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        find_header(&self.headers, name)
+    }
+
+    /// Returns a form field value, if the body is a form.
+    pub fn form_value(&self, name: &str) -> Option<&str> {
+        match &self.body {
+            HttpBody::Form(fields) => fields
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str()),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<String> = self
+            .headers
+            .iter()
+            .map(|(k, v)| {
+                if k.eq_ignore_ascii_case("authorization") {
+                    format!("{k}: <redacted>")
+                } else {
+                    format!("{k}: {v}")
+                }
+            })
+            .collect();
+        let body = match &self.body {
+            HttpBody::Empty => "empty".to_string(),
+            HttpBody::Form(fields) => {
+                let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+                format!("form(keys={keys:?}, values=<redacted>)")
+            }
+            HttpBody::Json(v) => format!("json({v})"),
+            HttpBody::FileRange {
+                path,
+                offset,
+                length,
+            } => format!("file({}, offset={offset}, len={length})", path.display()),
+        };
+        write!(
+            f,
+            "HttpRequest {{ {} {}, headers: {headers:?}, body: {body} }}",
+            self.method.as_str(),
+            self.url
+        )
+    }
+}
+
+/// Received HTTP response (any status code; non-2xx is not an error at this layer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    /// Status code.
+    pub status: u16,
+    /// Response headers (lower-case names).
+    pub headers: Vec<(String, String)>,
+    /// Response body as text.
+    pub body: String,
+}
+
+impl HttpResponse {
+    /// Returns `true` for 2xx statuses.
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// Returns the first header value matching `name` (case-insensitive).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        find_header(&self.headers, name)
+    }
+
+    /// Parses the body as JSON.
+    pub fn json_value(&self) -> Result<serde_json::Value, KeryxError> {
+        serde_json::from_str(&self.body).map_err(|e| {
+            KeryxError::YouTube(format!(
+                "Ongeldig JSON-antwoord (HTTP {}): {e}",
+                self.status
+            ))
+        })
+    }
+}
+
+fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+/// Blocking HTTP transport.
+pub trait HttpTransport: Send + Sync {
+    /// Sends `request` and returns the response for every HTTP status.
+    ///
+    /// Returns `Err` only for transport failures (DNS, TLS, timeouts, I/O).
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, KeryxError>;
+}
+
+/// Production transport backed by `ureq` with rustls.
+pub struct UreqTransport {
+    agent: ureq::Agent,
+}
+
+impl UreqTransport {
+    /// Creates a transport with a global request timeout.
+    pub fn new(timeout: Duration) -> Self {
+        Self {
+            agent: ureq::AgentBuilder::new().timeout(timeout).build(),
+        }
+    }
+
+    fn convert(resp: ureq::Response) -> Result<HttpResponse, KeryxError> {
+        let status = resp.status();
+        let headers = resp
+            .headers_names()
+            .into_iter()
+            .filter_map(|n| resp.header(&n).map(|v| (n.to_lowercase(), v.to_string())))
+            .collect();
+        let body = resp.into_string()?;
+        Ok(HttpResponse {
+            status,
+            headers,
+            body,
+        })
+    }
+}
+
+impl HttpTransport for UreqTransport {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, KeryxError> {
+        let mut req = self.agent.request(request.method.as_str(), &request.url);
+        for (k, v) in &request.headers {
+            req = req.set(k, v);
+        }
+        let result = match &request.body {
+            HttpBody::Empty => req.call(),
+            HttpBody::Form(fields) => {
+                let pairs: Vec<(&str, &str)> = fields
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                req.send_form(&pairs)
+            }
+            HttpBody::Json(v) => req.send_json(v.clone()),
+            HttpBody::FileRange {
+                path,
+                offset,
+                length,
+            } => {
+                let mut file = File::open(path)?;
+                file.seek(SeekFrom::Start(*offset))?;
+                req.set("Content-Length", &length.to_string())
+                    .send(file.take(*length))
+            }
+        };
+        match result {
+            Ok(resp) | Err(ureq::Error::Status(_, resp)) => Self::convert(resp),
+            Err(ureq::Error::Transport(t)) => Err(KeryxError::YouTube(format!(
+                "Netwerkfout bij {} {}: {}",
+                request.method.as_str(),
+                request.url,
+                t.kind()
+            ))),
+        }
+    }
+}

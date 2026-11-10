@@ -69,7 +69,9 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             setup_system_or_custom_fonts(&cc.egui_ctx);
-            Ok(Box::new(StudioApp::new(MacAppearance::Anthracite)))
+            let mut app = StudioApp::new(MacAppearance::Anthracite);
+            app.start_background_services();
+            Ok(Box::new(app))
         }),
     )
 }

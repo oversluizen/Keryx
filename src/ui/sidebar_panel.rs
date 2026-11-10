@@ -10,6 +10,8 @@ use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
 use crate::ui::studio_shell::{StudioShell, StudioTab};
 use crate::ui::theme::StudioThemeTokens;
+use crate::ui::youtube_hub::YouTubeHub;
+use crate::ui::youtube_panel::render_youtube_panel;
 use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect, Stroke, StrokeKind};
 use egui_macview::{
     theme::MacAppearance, MacCanvasFooter, MacMenuBar, MacOutlineView, MacScrollView,
@@ -151,6 +153,7 @@ pub fn render_sidebar_panel(
     tokens: &StudioThemeTokens,
     active_tab: StudioTab,
     service_status: &str,
+    services_ok: bool,
     tab_to_switch: &mut Option<StudioTab>,
 ) {
     let avail_rect = ui.available_rect_before_wrap();
@@ -173,7 +176,12 @@ pub fn render_sidebar_panel(
 
             tree.row("row_status", 1, false, &mut dummy, false, |row| {
                 row.thumbnail(|painter, rect| {
-                    painter.circle_filled(rect.center(), status_rad, theme.system_green());
+                    let dot = if services_ok {
+                        theme.system_green()
+                    } else {
+                        theme.system_orange()
+                    };
+                    painter.circle_filled(rect.center(), status_rad, dot);
                 });
                 row.label(service_status);
             });
@@ -222,6 +230,7 @@ pub fn render_center_canvas_and_footer(
     step_audio: &mut StepAudioZones,
     step_text: &mut StepTextMetadata,
     step_shorts: &mut StepShortsStudio,
+    youtube: &mut YouTubeHub,
 ) {
     let avail_rect = center_ui.available_rect_before_wrap();
     center_ui.painter_at(avail_rect).rect_filled(
@@ -251,6 +260,7 @@ pub fn render_center_canvas_and_footer(
             scroll_ui.add_space(tokens.panel_padding);
             match active_tab {
                 StudioTab::IngestCut => {
+                    render_youtube_panel(youtube, step_ingest, scroll_ui, theme, tokens);
                     step_ingest.show(scroll_ui, theme, tokens);
                 }
                 StudioTab::AudioZones => {

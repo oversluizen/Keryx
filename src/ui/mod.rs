@@ -13,9 +13,12 @@ pub mod step_shorts_studio;
 pub mod step_text_metadata;
 pub mod studio_seeder;
 pub mod studio_shell;
+pub mod studio_shell_state;
 pub mod theme;
 pub mod transcript_selector_panel;
 pub mod video_library_panel;
+pub mod youtube_hub;
+pub mod youtube_panel;
 
 pub use inspector_panel::{render_inspector_panel, InspectorParams};
 pub use media_preview_worker::MediaPreviewWorker;
@@ -32,6 +35,7 @@ pub use studio_shell::{format_tracked_small_caps, StudioShell, StudioTab};
 pub use theme::StudioThemeTokens;
 pub use transcript_selector_panel::render_transcript_selector_section;
 pub use video_library_panel::render_video_library_section;
+pub use youtube_hub::{HubEvent, YouTubeHub};
 
 use crate::config::{KeryxConfig, PathsConfig};
 use crate::domain::RedactionMode;
@@ -331,6 +335,18 @@ impl StudioApp {
             .unwrap_or_else(|_| PathsConfig::default());
         let shell = StudioShell::new_with_paths(theme, tokens, &paths);
         Self { shell }
+    }
+
+    /// Starts the live service probes and the silent YouTube connect (desktop entrypoint only).
+    ///
+    /// Never called from tests: it reads the real keyring and contacts Google.
+    pub fn start_background_services(&mut self) {
+        match KeryxConfig::load_from_path(Path::new("config/keryx_config.json")) {
+            Ok(config) => self.shell.youtube.start(config),
+            Err(e) => {
+                self.shell.youtube.status_nl = format!("Configuratie niet geladen: {e}");
+            }
+        }
     }
 }
 
