@@ -176,15 +176,10 @@ impl StudioShell {
             self.step_audio.zone_split_sec = entry.zone_split_sec as f32;
             self.step_text.youtube_title =
                 format!("{} — {}", entry.title_and_scripture(), entry.speaker);
-            self.step_shorts.shorts_titles = entry.short_titles.clone();
-            self.step_shorts.selected_short_idx = 0;
-            self.step_shorts.source_video_path = self.step_ingest.video_path.clone();
-            self.step_shorts.preview_frame_path = None;
-            self.step_shorts.preview_frame_rgba = None;
-            self.step_shorts.preview_texture = None;
-            self.step_shorts.preview_rx = None;
-            self.step_shorts.is_generating_preview = false;
-            self.step_shorts.gate3_approved = false;
+            self.step_shorts.reset_for_video(
+                self.step_ingest.video_path.clone(),
+                entry.short_titles.clone(),
+            );
         }
     }
 
@@ -340,6 +335,9 @@ impl StudioShell {
 
         if self.step_ingest.active_video_id != prev_video_id {
             self.sync_steps_from_active_video();
+        }
+        for msg in self.step_ingest.pending_toasts.drain(..) {
+            self.toast_manager.error(&msg);
         }
         if let Some(candidate) = self.step_ingest.pending_short_from_text.take() {
             self.step_shorts.source_video_path = self.step_ingest.video_path.clone();

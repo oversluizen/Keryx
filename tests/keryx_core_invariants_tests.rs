@@ -1300,3 +1300,274 @@ fn test_tc_krx_032_read_only_production_db_catalog_and_whisperx_transcript_loade
         assert_eq!(loaded_tx.segments.len(), 447);
     }
 }
+
+// ============================================================================
+// TC-KRX-033: 30/45/90s Thresholds, Contiguous Selection, Word-Timed SRT & Redaction-Aware Shorts
+// ============================================================================
+
+#[test]
+fn test_tc_krx_033_redacted_shorts_word_srt_contiguous_and_30_45_90_thresholds() {
+    use keryx::config::ShortsConstraintsConfig;
+
+    // 1. Verify 30 / 45 / 90 s unified 4-platform standard in config/keryx_config.json (Item 16 / MEDIUM-1)
+    let config = KeryxConfig::load_from_path(Path::new("config/keryx_config.json"))
+        .expect("config/keryx_config.json must load");
+    let constraints = &config.shorts_constraints;
+    assert_relative_eq!(constraints.hard_min_seconds, 30.0);
+    assert_relative_eq!(constraints.target_min_seconds, 45.0);
+    assert_relative_eq!(constraints.target_optimal_max_seconds, 90.0);
+    assert_relative_eq!(constraints.instagram_reel_recommended_max_seconds, 90.0);
+    assert_relative_eq!(constraints.youtube_short_hard_max_seconds, 90.0);
+    assert_eq!(&ShortsConstraintsConfig::load_or_default(), constraints);
+
+    // Green 45-90s, Orange 30-45s, Red <30s or >90s
+    let fit_29 = ShortDurationFitness::evaluate(29.9, constraints);
+    assert_eq!(fit_29, ShortDurationFitness::TooShort);
+    assert!(!fit_29.is_publishable());
+    assert!(fit_29.label_nl().contains("Te kort"));
+
+    let fit_30 = ShortDurationFitness::evaluate(30.0, constraints);
+    assert_eq!(fit_30, ShortDurationFitness::ShortWarning);
+    assert!(fit_30.is_publishable());
+    assert!(fit_30.label_nl().contains("Kort fragment"));
+
+    let fit_44 = ShortDurationFitness::evaluate(44.9, constraints);
+    assert_eq!(fit_44, ShortDurationFitness::ShortWarning);
+    assert!(fit_44.is_publishable());
+
+    let fit_45 = ShortDurationFitness::evaluate(45.0, constraints);
+    assert_eq!(fit_45, ShortDurationFitness::Optimal);
+    assert!(fit_45.is_publishable());
+    assert!(fit_45.label_nl().contains("Optimaal"));
+
+    let fit_90 = ShortDurationFitness::evaluate(90.0, constraints);
+    assert_eq!(fit_90, ShortDurationFitness::Optimal);
+    assert!(fit_90.is_publishable());
+
+    let fit_91 = ShortDurationFitness::evaluate(90.1, constraints);
+    assert_eq!(fit_91, ShortDurationFitness::TooLong);
+    assert!(!fit_91.is_publishable());
+    assert!(fit_91.label_nl().contains("Te lang"));
+
+    // 2. Build a multi-segment transcript with full WhisperWord timestamps
+    let transcript = WhisperTranscript {
+        language: "nl".to_string(),
+        segments: vec![
+            WhisperSegment {
+                id: 1,
+                start: 100.0,
+                end: 125.0,
+                text: "Dit eerste deel blijft behouden in de preek.".to_string(),
+                words: vec![
+                    WhisperWord {
+                        word: "Dit".to_string(),
+                        start: 100.0,
+                        end: 102.0,
+                    },
+                    WhisperWord {
+                        word: "eerste".to_string(),
+                        start: 102.0,
+                        end: 105.0,
+                    },
+                    WhisperWord {
+                        word: "deel".to_string(),
+                        start: 105.0,
+                        end: 108.0,
+                    },
+                    WhisperWord {
+                        word: "blijft".to_string(),
+                        start: 108.0,
+                        end: 112.0,
+                    },
+                    WhisperWord {
+                        word: "behouden".to_string(),
+                        start: 112.0,
+                        end: 117.0,
+                    },
+                    WhisperWord {
+                        word: "in".to_string(),
+                        start: 117.0,
+                        end: 119.0,
+                    },
+                    WhisperWord {
+                        word: "de".to_string(),
+                        start: 119.0,
+                        end: 121.0,
+                    },
+                    WhisperWord {
+                        word: "preek.".to_string(),
+                        start: 121.0,
+                        end: 125.0,
+                    },
+                ],
+            },
+            WhisperSegment {
+                id: 2,
+                start: 125.0,
+                end: 140.0,
+                text: "Geheime pastorale naam Jan Jansen moet weg.".to_string(),
+                words: vec![
+                    WhisperWord {
+                        word: "Geheime".to_string(),
+                        start: 125.0,
+                        end: 127.0,
+                    },
+                    WhisperWord {
+                        word: "pastorale".to_string(),
+                        start: 127.0,
+                        end: 130.0,
+                    },
+                    WhisperWord {
+                        word: "naam".to_string(),
+                        start: 130.0,
+                        end: 132.0,
+                    },
+                    WhisperWord {
+                        word: "Jan".to_string(),
+                        start: 132.0,
+                        end: 134.0,
+                    },
+                    WhisperWord {
+                        word: "Jansen".to_string(),
+                        start: 134.0,
+                        end: 136.0,
+                    },
+                    WhisperWord {
+                        word: "moet".to_string(),
+                        start: 136.0,
+                        end: 138.0,
+                    },
+                    WhisperWord {
+                        word: "weg.".to_string(),
+                        start: 138.0,
+                        end: 140.0,
+                    },
+                ],
+            },
+            WhisperSegment {
+                id: 3,
+                start: 140.0,
+                end: 165.0,
+                text: "Bij geen van beide! De Heer regeert.".to_string(),
+                words: vec![
+                    WhisperWord {
+                        word: "Bij".to_string(),
+                        start: 140.0,
+                        end: 142.5,
+                    },
+                    WhisperWord {
+                        word: "geen".to_string(),
+                        start: 142.5,
+                        end: 145.0,
+                    },
+                    WhisperWord {
+                        word: "van".to_string(),
+                        start: 145.0,
+                        end: 147.5,
+                    },
+                    WhisperWord {
+                        word: "beide!".to_string(),
+                        start: 147.5,
+                        end: 151.0,
+                    },
+                    WhisperWord {
+                        word: "De".to_string(),
+                        start: 151.0,
+                        end: 154.0,
+                    },
+                    WhisperWord {
+                        word: "Heer".to_string(),
+                        start: 154.0,
+                        end: 158.0,
+                    },
+                    WhisperWord {
+                        word: "regeert.".to_string(),
+                        start: 158.0,
+                        end: 165.0,
+                    },
+                ],
+            },
+        ],
+    };
+
+    // 3. Non-consecutive selection {0, 2} must be rejected (Item 10 / MEDIUM-2)
+    let mut non_contiguous = BTreeSet::new();
+    non_contiguous.insert(0);
+    non_contiguous.insert(2);
+    let err = TextVideoLinker::resolve_selection(&transcript, &non_contiguous, 28)
+        .expect_err("Non-consecutive segment selection must be rejected");
+    assert!(err.to_string().contains("aaneengesloten"));
+
+    // 4. Word-timed SRT uses exact WhisperWord timestamps (Item 11 / MEDIUM-4)
+    let mut single_sel = BTreeSet::new();
+    single_sel.insert(2);
+    let resolved_seg2 = TextVideoLinker::resolve_selection(&transcript, &single_sel, 20).unwrap();
+    // Line 1 wraps "Bij geen van beide!" (words 0..=3 -> 140.0..151.0 -> relative 0.0..11.0s)
+    // Line 2 wraps "De Heer regeert." (words 4..=6 -> 151.0..165.0 -> relative 11.0..25.0s)
+    assert_eq!(resolved_seg2.srt_rows.len(), 2);
+    assert_eq!(resolved_seg2.srt_rows[0].0, "00:00:00,000");
+    assert_eq!(resolved_seg2.srt_rows[0].1, "00:00:11,000");
+    assert_eq!(resolved_seg2.srt_rows[1].0, "00:00:11,000");
+    assert_eq!(resolved_seg2.srt_rows[1].1, "00:00:25,000");
+
+    // 5. RedactionPlan applied to Short text, .srt and range (Item 3 / HIGH-5)
+    let mut full_sel = BTreeSet::new();
+    full_sel.insert(0);
+    full_sel.insert(1);
+    full_sel.insert(2);
+
+    // Redact segment 2 (125.0..140.0) via SpliceCut
+    let redactions = vec![RedactionSegment::new(
+        125.0,
+        140.0,
+        RedactionMode::SpliceCut,
+        "Pastorale censuur",
+    )];
+    let redacted_short = TextVideoLinker::extract_short_from_text_selection_with_redactions(
+        &transcript,
+        &full_sel,
+        &redactions,
+        None,
+        constraints,
+        28,
+    )
+    .expect("Short extraction with SpliceCut redaction must succeed");
+
+    assert!(
+        !redacted_short.spoken_text.contains("Jan Jansen")
+            && !redacted_short.spoken_text.contains("Geheime"),
+        "Censored segment text must never leak into Short spoken_text: {}",
+        redacted_short.spoken_text
+    );
+    for (_, _, srt_line) in &redacted_short.srt_rows {
+        assert!(
+            !srt_line.contains("Jan") && !srt_line.contains("Geheime"),
+            "Censored words must never leak into Short .srt rows: {srt_line}"
+        );
+    }
+    // SpliceCut removed 15.0s from the 65.0s span -> net duration is 50.0s (Optimal 45-90s!)
+    assert_relative_eq!(redacted_short.duration_sec, 50.0);
+    assert_eq!(redacted_short.fitness, ShortDurationFitness::Optimal);
+
+    // MuteAudio on word range 132.0..136.0 ("Jan Jansen") must also strip those words from Short text & .srt
+    let mute_redactions = vec![RedactionSegment::new(
+        132.0,
+        136.0,
+        RedactionMode::MuteAudio,
+        "Naam gedempt",
+    )];
+    let muted_short = TextVideoLinker::extract_short_from_text_selection_with_redactions(
+        &transcript,
+        &full_sel,
+        &mute_redactions,
+        None,
+        constraints,
+        28,
+    )
+    .expect("Short extraction with MuteAudio redaction must succeed");
+    assert!(!muted_short.spoken_text.contains("Jan"));
+    assert!(!muted_short.spoken_text.contains("Jansen"));
+    for (_, _, srt_line) in &muted_short.srt_rows {
+        assert!(!srt_line.contains("Jan") && !srt_line.contains("Jansen"));
+    }
+}

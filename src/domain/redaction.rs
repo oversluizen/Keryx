@@ -44,6 +44,23 @@ pub struct RedactionSegment {
     pub reason: String,
 }
 
+impl RedactionSegment {
+    /// Creates a new [`RedactionSegment`].
+    pub fn new(
+        start_sec: f64,
+        end_sec: f64,
+        mode: RedactionMode,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            start_sec,
+            end_sec,
+            mode,
+            reason: reason.into(),
+        }
+    }
+}
+
 /// Validated redaction plan over `[in_point_sec, out_point_sec]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RedactionPlan {

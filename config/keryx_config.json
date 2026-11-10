@@ -50,10 +50,11 @@
     }
   },
   "shorts_constraints": {
+    "hard_min_seconds": 30.0,
     "target_min_seconds": 45.0,
-    "target_optimal_max_seconds": 85.0,
+    "target_optimal_max_seconds": 90.0,
     "instagram_reel_recommended_max_seconds": 90.0,
-    "youtube_short_hard_max_seconds": 180.0,
+    "youtube_short_hard_max_seconds": 90.0,
     "video_crf": 21,
     "audio_bitrate_kbps": 192
   },

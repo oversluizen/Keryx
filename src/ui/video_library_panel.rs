@@ -4,14 +4,14 @@
 //! - SPEC-001 `TC-KRX-028` & `TC-KRX-031`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
-use crate::domain::{RedactionMode, VideoFilterStatus};
+use crate::domain::VideoFilterStatus;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::theme::StudioThemeTokens;
 use egui::Ui;
 use egui_macview::{
     MacButtonCell, MacCard, MacInputCell, MacPathComponent, MacPathControl, MacPopUpButton,
-    MacSearchField, MacSegmentedControl, MacTableColumn, MacTableView, MacTheme, MacThumbnailCell,
-    MacTimelineZone, MacTrimScrubber,
+    MacScrollView, MacSearchField, MacSegmentedControl, MacTableColumn, MacTableView, MacTheme,
+    MacThumbnailCell, MacTimelineZone, MacTrimScrubber,
 };
 
 /// Renders the Video Library Overview with search bar, workflow status filter, and interactive selection table.
@@ -62,31 +62,39 @@ pub fn render_video_library_section(
         MacTableColumn::new("Status", tokens.inspector_initial_width * 0.5),
     ];
 
-    MacTableView::new(
-        "video_library_catalog_table",
-        &cols,
-        filtered.len(),
-        &mut step.selected_video_row,
-    )
-    .row_height(tokens.table_row_height)
-    .theme(theme)
-    .show(ui, |cell_ui, row, col| {
-        if let Some(entry) = filtered.get(row) {
-            let txt = match col {
-                0 => entry.service_date.clone(),
-                1 => entry.title_and_scripture(),
-                2 => entry.speaker.clone(),
-                3 => entry.formatted_duration(),
-                _ => entry.status.label_nl().to_string(),
-            };
-            let color = if entry.video_id == step.active_video_id {
-                theme.control_accent()
-            } else {
-                theme.label()
-            };
-            cell_ui.label(egui::RichText::new(txt).color(color));
-        }
-    });
+    MacScrollView::new("video_library_scroll")
+        .with_offset(&mut step.library_scroll_offset)
+        .theme(theme)
+        .vertical(true)
+        .horizontal(false)
+        .max_height(tokens.library_scroll_max_height)
+        .show(ui, |scroll_ui| {
+            MacTableView::new(
+                "video_library_catalog_table",
+                &cols,
+                filtered.len(),
+                &mut step.selected_video_row,
+            )
+            .row_height(tokens.table_row_height)
+            .theme(theme)
+            .show(scroll_ui, |cell_ui, row, col| {
+                if let Some(entry) = filtered.get(row) {
+                    let txt = match col {
+                        0 => entry.service_date.clone(),
+                        1 => entry.title_and_scripture(),
+                        2 => entry.speaker.clone(),
+                        3 => entry.formatted_duration(),
+                        _ => entry.status.label_nl().to_string(),
+                    };
+                    let color = if entry.video_id == step.active_video_id {
+                        theme.control_accent()
+                    } else {
+                        theme.label()
+                    };
+                    cell_ui.label(egui::RichText::new(txt).color(color));
+                }
+            });
+        });
 
     let new_sel = step.selected_video_row.iter().next().copied();
     if new_sel != prev_sel {
@@ -182,17 +190,7 @@ pub fn render_redaction_section(
     ui.horizontal(|btn_ui| {
         let add_btn = MacButtonCell::new("Voeg Censuur-interval Toe").theme(theme);
         if btn_ui.add(add_btn).clicked() {
-            if let (Ok(s), Ok(e)) = (
-                step.draft_redact_start_sec.trim().parse::<f32>(),
-                step.draft_redact_end_sec.trim().parse::<f32>(),
-            ) {
-                let mode = if step.draft_redact_mode_idx == 0 {
-                    RedactionMode::SpliceCut
-                } else {
-                    RedactionMode::MuteAudio
-                };
-                let _ = step.add_redaction(s, e, mode, step.draft_redact_reason.clone());
-            }
+            let _ = step.add_redaction_from_inputs();
         }
         if let Some(&sel_idx) = step.selected_redaction_row.iter().next() {
             let del_btn = MacButtonCell::new("Verwijder Geselecteerd Interval").theme(theme);
@@ -251,24 +249,27 @@ pub fn render_timeline_scrubber_section(
         ));
     }
 
-    MacTrimScrubber::new(
+    let scrub_resp = MacTrimScrubber::new(
         "ingest_trim_scrubber",
         total_dur,
         &mut in_sec,
         &mut out_sec,
         &mut playhead_sec,
     )
+    .clamp_playhead_to_trim(false)
     .waveform(&step.waveform_samples)
     .zones(&zones)
     .height(tokens.scrubber_height)
     .theme(theme)
     .show(ui);
 
-    let prev_playhead = step.playhead_sec;
     step.in_point_sec = in_sec as f32;
     step.out_point_sec = out_sec as f32;
     step.playhead_sec = playhead_sec as f32;
-    if (step.playhead_sec - prev_playhead).abs() > f32::EPSILON {
+    if scrub_resp.in_point_dragged || scrub_resp.out_point_dragged {
+        step.persist_active_step1_edits_to_catalog();
+    }
+    if scrub_resp.playhead_dragged {
         step.sync_transcript_to_playhead();
         step.trigger_frame_if_idle();
     }

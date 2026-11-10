@@ -80,6 +80,18 @@ pub struct StepIngestCut {
     pub draft_redact_mode_idx: usize,
     /// Draft pastoral/privacy reason string for adding a redaction interval.
     pub draft_redact_reason: String,
+    /// Loaded Short duration constraints (`30 / 45 / 90 s` standard) from `config/keryx_config.json`.
+    pub shorts_constraints: ShortsConstraintsConfig,
+    /// Active segment index under the playhead cursor (independent of multi-sentence selection).
+    pub active_playhead_segment: Option<usize>,
+    /// Scroll offset of the bounded transcript selector `MacScrollView`.
+    pub transcript_scroll_offset: egui::Vec2,
+    /// Scroll offset of the bounded video library `MacScrollView`.
+    pub library_scroll_offset: egui::Vec2,
+    /// Most recent Dutch validation/action error message in Step 1.
+    pub last_action_error_nl: Option<String>,
+    /// Queued Dutch error messages to display via `StudioShell::toast_manager`.
+    pub pending_toasts: Vec<String>,
 }
 
 impl StepIngestCut {
@@ -123,6 +135,12 @@ impl StepIngestCut {
             draft_redact_end_sec: String::new(),
             draft_redact_mode_idx: 0,
             draft_redact_reason: String::new(),
+            shorts_constraints: ShortsConstraintsConfig::load_or_default(),
+            active_playhead_segment: None,
+            transcript_scroll_offset: egui::Vec2::ZERO,
+            library_scroll_offset: egui::Vec2::ZERO,
+            last_action_error_nl: None,
+            pending_toasts: Vec::new(),
         }
     }
 
@@ -141,8 +159,9 @@ impl StepIngestCut {
         self.library_filter.search_query = query.into();
     }
 
-    /// Loads a video entry from `catalog` by its `video_id` into Step 1 state, loading real transcripts and spawning async media inspection if on disk.
+    /// Loads a video entry from `catalog` by its `video_id` into Step 1 state, preserving outgoing Step 1 edits in session memory.
     pub fn load_video_by_id(&mut self, video_id: &str) -> Option<VideoCatalogEntry> {
+        self.persist_active_step1_edits_to_catalog();
         let mut entry = self
             .catalog
             .iter()
@@ -162,41 +181,48 @@ impl StepIngestCut {
         TextVideoLinker::search_text(&self.transcript, &self.transcript_search_query)
     }
 
-    /// Selects one or more transcript segment indices, jumps `playhead_sec` to the selection start, and triggers frame update if video exists.
+    /// Selects one or more transcript segment indices, jumps `playhead_sec` to the selection start, auto-scrolls, and triggers frame update.
     pub fn select_transcript_segments(&mut self, indices: BTreeSet<usize>) {
         self.selected_transcript_segments = indices;
-        if let Ok((start_sec, _)) = TextVideoLinker::snap_in_out_to_selection(
-            &self.transcript,
-            &self.selected_transcript_segments,
-        ) {
-            self.playhead_sec = start_sec as f32;
-            self.trigger_frame_if_idle();
+        if let Some(&first_idx) = self.selected_transcript_segments.iter().next() {
+            self.active_playhead_segment = Some(first_idx);
+            self.auto_scroll_to_segment(first_idx);
+            if let Some(seg) = self.transcript.segments.get(first_idx) {
+                self.playhead_sec = seg.start as f32;
+                self.trigger_frame_if_idle();
+            }
         }
     }
 
-    /// Synchronizes transcript selection to the segment at the current `playhead_sec`.
+    /// Synchronizes transcript position to `playhead_sec` without collapsing an active multi-sentence selection (`NEW-HIGH-B`).
     pub fn sync_transcript_to_playhead(&mut self) {
         if let Some(idx) =
             TextVideoLinker::segment_index_at_time(&self.transcript, self.playhead_sec as f64)
         {
-            self.selected_transcript_segments.clear();
-            self.selected_transcript_segments.insert(idx);
+            self.active_playhead_segment = Some(idx);
+            if self.selected_transcript_segments.len() <= 1 {
+                self.selected_transcript_segments.clear();
+                self.selected_transcript_segments.insert(idx);
+            }
+            self.auto_scroll_to_segment(idx);
         }
     }
 
-    /// Extracts a [`ShortHighlightCandidate`] (key sermon fragment) from the selected transcript lines.
+    /// Extracts a [`ShortHighlightCandidate`] from the selected transcript lines while applying `self.redactions` and `self.shorts_constraints`.
     pub fn extract_short_from_selected_text(
         &mut self,
     ) -> Result<ShortHighlightCandidate, KeryxError> {
         let tokens = StudioThemeTokens::default();
-        let constraints = ShortsConstraintsConfig::default();
-        let candidate = TextVideoLinker::extract_short_from_text_selection(
+        let candidate = TextVideoLinker::extract_short_from_text_selection_with_redactions(
             &self.transcript,
             &self.selected_transcript_segments,
+            &self.redactions,
             None,
-            &constraints,
+            &self.shorts_constraints,
             tokens.default_srt_max_chars,
-        )?;
+        )
+        .inspect_err(|e| self.record_error_nl(e.to_string()))?;
+        self.last_action_error_nl = None;
         self.pending_short_from_text = Some(candidate.clone());
         Ok(candidate)
     }
@@ -212,13 +238,16 @@ impl StepIngestCut {
             &self.selected_transcript_segments,
             mode,
             reason,
-        )?;
+        )
+        .inspect_err(|e| self.record_error_nl(e.to_string()))?;
         self.add_redaction(
             seg.start_sec as f32,
             seg.end_sec as f32,
             seg.mode,
             seg.reason,
         )
+        .inspect(|_| self.last_action_error_nl = None)
+        .inspect_err(|e| self.record_error_nl(e.to_string()))
     }
 
     /// Snaps `in_point_sec` to the start timestamp of the selected transcript sentence.
@@ -226,16 +255,21 @@ impl StepIngestCut {
         let (start_sec, _) = TextVideoLinker::snap_in_out_to_selection(
             &self.transcript,
             &self.selected_transcript_segments,
-        )?;
+        )
+        .inspect_err(|e| self.record_error_nl(e.to_string()))?;
         let candidate_in = start_sec as f32;
         if candidate_in >= self.out_point_sec {
-            return Err(KeryxError::Validation(format!(
+            let msg = format!(
                 "In-punt ({candidate_in:.1}s) moet vóór Uit-punt ({:.1}s) liggen",
                 self.out_point_sec
-            )));
+            );
+            self.record_error_nl(msg.clone());
+            return Err(KeryxError::Validation(msg));
         }
         self.in_point_sec = candidate_in;
         self.playhead_sec = self.in_point_sec;
+        self.last_action_error_nl = None;
+        self.persist_active_step1_edits_to_catalog();
         self.trigger_frame_if_idle();
         Ok(self.in_point_sec)
     }
@@ -245,16 +279,21 @@ impl StepIngestCut {
         let (_, end_sec) = TextVideoLinker::snap_in_out_to_selection(
             &self.transcript,
             &self.selected_transcript_segments,
-        )?;
+        )
+        .inspect_err(|e| self.record_error_nl(e.to_string()))?;
         let candidate_out = end_sec as f32;
         if candidate_out <= self.in_point_sec {
-            return Err(KeryxError::Validation(format!(
+            let msg = format!(
                 "Uit-punt ({candidate_out:.1}s) moet ná In-punt ({:.1}s) liggen",
                 self.in_point_sec
-            )));
+            );
+            self.record_error_nl(msg.clone());
+            return Err(KeryxError::Validation(msg));
         }
         self.out_point_sec = candidate_out;
         self.playhead_sec = self.out_point_sec;
+        self.last_action_error_nl = None;
+        self.persist_active_step1_edits_to_catalog();
         self.trigger_frame_if_idle();
         Ok(self.out_point_sec)
     }
@@ -262,11 +301,13 @@ impl StepIngestCut {
     /// Updates the in-point boundary in seconds.
     pub fn set_in_point(&mut self, val: f32) {
         self.in_point_sec = val;
+        self.persist_active_step1_edits_to_catalog();
     }
 
     /// Updates the out-point boundary in seconds.
     pub fn set_out_point(&mut self, val: f32) {
         self.out_point_sec = val;
+        self.persist_active_step1_edits_to_catalog();
     }
 
     /// Validates and adds an intermediate pastoral redaction / censorship interval.
@@ -293,12 +334,13 @@ impl StepIngestCut {
             mode,
             reason: reason.into(),
         });
-        let plan = RedactionPlan::new(
+        self.redactions = RedactionPlan::new(
             self.in_point_sec as f64,
             self.out_point_sec as f64,
             candidate,
-        )?;
-        self.redactions = plan.segments;
+        )?
+        .segments;
+        self.persist_active_step1_edits_to_catalog();
         Ok(())
     }
 
@@ -306,6 +348,7 @@ impl StepIngestCut {
     pub fn remove_redaction(&mut self, index: usize) {
         if index < self.redactions.len() {
             self.redactions.remove(index);
+            self.persist_active_step1_edits_to_catalog();
         }
     }
 

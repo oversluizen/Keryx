@@ -25,7 +25,12 @@ impl MediaPreviewWorker {
         dir
     }
 
-    fn resolve_fast_waveform_source(video_id: &str, video_path: &Path) -> PathBuf {
+    /// Resolves the fast sermon `.wav` source only when its probed duration matches `video_duration_sec` within tolerance.
+    pub fn resolve_fast_waveform_source_for_duration(
+        video_id: &str,
+        video_path: &Path,
+        video_duration_sec: f64,
+    ) -> PathBuf {
         let alt_id = video_id.replace('-', "_");
         if let Some(parent) = video_path.parent().and_then(|p| p.parent()) {
             let audio_dir = parent.join("Audio");
@@ -34,7 +39,15 @@ impl MediaPreviewWorker {
                 audio_dir.join(format!("{alt_id}_enhanced_16k.wav")),
             ] {
                 if cand.exists() {
-                    return cand;
+                    if let Ok(wav_probe) =
+                        MediaInspector::probe_media_file(Path::new("ffprobe"), &cand)
+                    {
+                        if (wav_probe.duration_seconds - video_duration_sec).abs()
+                            <= TimeScales::waveform_duration_tolerance_sec()
+                        {
+                            return cand;
+                        }
+                    }
                 }
             }
         }
@@ -75,7 +88,11 @@ impl MediaPreviewWorker {
         }
         let probe = MediaInspector::probe_media_file(Path::new("ffprobe"), vpath)
             .map_err(|e| format!("Fout bij ffprobe: {e}"))?;
-        let wf_source = Self::resolve_fast_waveform_source(video_id, vpath);
+        let wf_source = Self::resolve_fast_waveform_source_for_duration(
+            video_id,
+            vpath,
+            probe.duration_seconds,
+        );
         let waveform = MediaInspector::extract_audio_waveform(
             Path::new("ffmpeg"),
             &wf_source,
@@ -287,6 +304,9 @@ impl StepIngestCut {
         self.transcript = entry.transcript.clone();
         self.redactions = entry.redactions.clone();
         self.selected_transcript_segments.clear();
+        self.active_playhead_segment = None;
+        self.transcript_scroll_offset = egui::Vec2::ZERO;
+        self.last_action_error_nl = None;
         self.selected_redaction_row.clear();
         self.is_inspecting_media = false;
         self.media_rx = None;

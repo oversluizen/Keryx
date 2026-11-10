@@ -5,6 +5,7 @@
 
 pub mod inspector_panel;
 pub mod media_preview_worker;
+pub mod shorts_highlights;
 pub mod sidebar_panel;
 pub mod step_audio_zones;
 pub mod step_ingest_cut;
@@ -18,6 +19,7 @@ pub mod video_library_panel;
 
 pub use inspector_panel::{render_inspector_panel, InspectorParams};
 pub use media_preview_worker::MediaPreviewWorker;
+pub use shorts_highlights::ShortHighlightSlot;
 pub use sidebar_panel::render_sidebar_panel;
 pub use step_audio_zones::StepAudioZones;
 pub use step_ingest_cut::StepIngestCut;
@@ -32,6 +34,8 @@ pub use transcript_selector_panel::render_transcript_selector_section;
 pub use video_library_panel::render_video_library_section;
 
 use crate::config::{KeryxConfig, PathsConfig};
+use crate::domain::RedactionMode;
+use crate::error::KeryxError;
 use crate::services::MediaProbeMetadata;
 use egui_macview::{
     theme::{MacAppearance, WindowControlsStyle},
@@ -217,6 +221,99 @@ impl StepIngestCut {
                 break;
             }
         }
+    }
+
+    /// Returns `true` when the current transcript selection falls (partly or wholly) outside `[in_point_sec, out_point_sec]`.
+    pub fn is_selection_outside_trim(&self) -> bool {
+        let (Some(&first), Some(&last)) = (
+            self.selected_transcript_segments.iter().next(),
+            self.selected_transcript_segments.iter().next_back(),
+        ) else {
+            return false;
+        };
+        match (
+            self.transcript.segments.get(first),
+            self.transcript.segments.get(last),
+        ) {
+            (Some(s), Some(e)) => {
+                (s.start as f32) < self.in_point_sec || (e.end as f32) > self.out_point_sec
+            }
+            _ => false,
+        }
+    }
+
+    /// Auto-scrolls the transcript table scroll offset so `segment_idx` is visible in the viewport.
+    pub fn auto_scroll_to_segment(&mut self, segment_idx: usize) {
+        let matches = self.filtered_transcript_matches();
+        if let Some(row_idx) = matches.iter().position(|m| m.segment_index == segment_idx) {
+            let tokens = StudioThemeTokens::default();
+            let row_top = (row_idx as f32) * tokens.table_row_height;
+            let viewport_h =
+                (tokens.transcript_scroll_max_height - tokens.table_header_height).max(1.0);
+            if row_top < self.transcript_scroll_offset.y
+                || row_top + tokens.table_row_height > self.transcript_scroll_offset.y + viewport_h
+            {
+                self.transcript_scroll_offset.y = (row_top - viewport_h * 0.5).max(0.0);
+            }
+        }
+    }
+
+    /// Persists the active video's Step 1 edits (`in_point_sec`, `out_point_sec`, `zone_split_sec`, `redactions`) in session memory.
+    pub fn persist_active_step1_edits_to_catalog(&mut self) {
+        if let Some(entry) = self
+            .catalog
+            .iter_mut()
+            .find(|e| e.video_id == self.active_video_id)
+        {
+            entry.in_point_sec = self.in_point_sec as f64;
+            entry.out_point_sec = self.out_point_sec as f64;
+            entry.zone_split_sec = self.zone_split_sec as f64;
+            entry.redactions = self.redactions.clone();
+        }
+    }
+
+    /// Records a Dutch error message on `StepIngestCut` and queues it for `MacToastManager`.
+    pub fn record_error_nl(&mut self, msg: impl Into<String>) {
+        let s = msg.into();
+        self.last_action_error_nl = Some(s.clone());
+        self.pending_toasts.push(s);
+    }
+
+    /// Parses `draft_redact_start_sec` and `draft_redact_end_sec` and adds a pastoral redaction interval, recording a Dutch error on failure.
+    pub fn add_redaction_from_inputs(&mut self) -> Result<(), KeryxError> {
+        let start = self
+            .draft_redact_start_sec
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| {
+                let msg = format!(
+                    "Ongeldige starttijd voor censuur: '{}'",
+                    self.draft_redact_start_sec
+                );
+                self.record_error_nl(msg.clone());
+                KeryxError::Validation(msg)
+            })?;
+        let end = self
+            .draft_redact_end_sec
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| {
+                let msg = format!(
+                    "Ongeldige eindtijd voor censuur: '{}'",
+                    self.draft_redact_end_sec
+                );
+                self.record_error_nl(msg.clone());
+                KeryxError::Validation(msg)
+            })?;
+        let mode = if self.draft_redact_mode_idx == 0 {
+            RedactionMode::SpliceCut
+        } else {
+            RedactionMode::MuteAudio
+        };
+        let reason = self.draft_redact_reason.clone();
+        self.add_redaction(start, end, mode, reason)
+            .inspect(|_| self.last_action_error_nl = None)
+            .inspect_err(|e| self.record_error_nl(e.to_string()))
     }
 }
 

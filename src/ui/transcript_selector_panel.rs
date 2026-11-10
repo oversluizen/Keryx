@@ -4,20 +4,16 @@
 //! - SPEC-001 `TC-KRX-029` & `TC-KRX-031`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
-use crate::config::ShortsConstraintsConfig;
 use crate::domain::{RedactionMode, ShortDurationFitness, TextVideoLinker};
-use crate::ui::media_preview_worker::{MediaPreviewWorker, Step4PreviewUpdate};
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::theme::StudioThemeTokens;
-use crate::ui::{recv_timeout_arc, try_recv_arc};
 use egui::Ui;
 use egui_macview::{
-    MacButtonCell, MacCard, MacSearchField, MacSegmentedControl, MacTableColumn, MacTableView,
-    MacTheme, MacTokenField,
+    MacButtonCell, MacCard, MacScrollView, MacSearchField, MacSegmentedControl, MacTableColumn,
+    MacTableView, MacTheme, MacTokenField,
 };
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 /// Renders the bidirectional Text <-> Video selector, range indicator, and 1-click fragment action bar.
 pub fn render_transcript_selector_section(
@@ -80,27 +76,41 @@ pub fn render_transcript_selector_section(
         MacTableColumn::new("Gesproken Preektekst", tokens.inspector_initial_width * 2.0),
     ];
 
-    MacTableView::new(
-        "interactive_transcript_selector_table",
-        &cols,
-        matches.len(),
-        &mut table_selection,
-    )
-    .row_height(tokens.table_row_height)
-    .theme(theme)
-    .show(ui, |cell_ui, row, col| {
-        if let Some(m) = matches.get(row) {
-            let txt = match col {
-                0 => format!(
-                    "{} - {}",
-                    TextVideoLinker::format_mm_ss(m.start_sec),
-                    TextVideoLinker::format_mm_ss(m.end_sec)
-                ),
-                _ => m.text.clone(),
-            };
-            cell_ui.label(egui::RichText::new(txt).color(theme.label()));
-        }
-    });
+    let active_seg = step.active_playhead_segment;
+    MacScrollView::new("transcript_table_scroll")
+        .with_offset(&mut step.transcript_scroll_offset)
+        .theme(theme)
+        .vertical(true)
+        .horizontal(false)
+        .max_height(tokens.transcript_scroll_max_height)
+        .show(ui, |scroll_ui| {
+            MacTableView::new(
+                "interactive_transcript_selector_table",
+                &cols,
+                matches.len(),
+                &mut table_selection,
+            )
+            .row_height(tokens.table_row_height)
+            .theme(theme)
+            .show(scroll_ui, |cell_ui, row, col| {
+                if let Some(m) = matches.get(row) {
+                    let txt = match col {
+                        0 => format!(
+                            "{} - {}",
+                            TextVideoLinker::format_mm_ss(m.start_sec),
+                            TextVideoLinker::format_mm_ss(m.end_sec)
+                        ),
+                        _ => m.text.clone(),
+                    };
+                    let color = if active_seg == Some(m.segment_index) {
+                        theme.control_accent()
+                    } else {
+                        theme.label()
+                    };
+                    cell_ui.label(egui::RichText::new(txt).color(color));
+                }
+            });
+        });
 
     if table_selection != prev_table_sel {
         let seg_indices: BTreeSet<usize> = table_selection
@@ -121,42 +131,62 @@ fn render_selection_summary_and_actions(
     theme: &MacTheme,
     tokens: &StudioThemeTokens,
 ) {
-    let constraints = ShortsConstraintsConfig::default();
-    let resolved = TextVideoLinker::resolve_selection(
+    let resolved_res = TextVideoLinker::resolve_selection_with_redactions(
         &step.transcript,
         &step.selected_transcript_segments,
+        &step.redactions,
         tokens.default_srt_max_chars,
-    )
-    .ok();
+    );
+    let outside_trim = step.is_selection_outside_trim();
 
     MacCard::new()
         .theme(theme)
         .show_content(ui, |card_ui, _style| {
-            if let Some(ref sel) = resolved {
-                let fitness = ShortDurationFitness::evaluate(sel.duration_sec, &constraints);
-                let info = format!(
-                    "Geselecteerd Videobereik: {:.1}s – {:.1}s  |  Netto Duur: {:.1}s  |  Short-geschiktheid: {}\n\
-                     Tekst: \"{}\"",
-                    sel.start_sec,
-                    sel.end_sec,
-                    sel.duration_sec,
-                    fitness.label_nl(),
-                    sel.combined_text
-                );
-                card_ui.label(egui::RichText::new(info).color(theme.label()));
-            } else {
-                card_ui.label(
-                    egui::RichText::new(
-                        "Selecteer één of meer zinnen hierboven om direct het bijbehorende videomateriaal te selecteren.",
-                    )
-                    .color(theme.secondary_label()),
-                );
+            match &resolved_res {
+                Ok(sel) => {
+                    let fitness =
+                        ShortDurationFitness::evaluate(sel.duration_sec, &step.shorts_constraints);
+                    let info = format!(
+                        "Geselecteerd Videobereik: {:.1}s – {:.1}s  |  Netto Duur: {:.1}s  |  Short-geschiktheid: {}\n\
+                         Tekst: \"{}\"",
+                        sel.start_sec,
+                        sel.end_sec,
+                        sel.duration_sec,
+                        fitness.label_nl(),
+                        sel.combined_text
+                    );
+                    card_ui.label(egui::RichText::new(info).color(theme.label()));
+                    if outside_trim {
+                        card_ui.label(
+                            egui::RichText::new(
+                                "Let op: Geselecteerd fragment valt (deels) buiten de huidige In/Uit-knipgrenzen.",
+                            )
+                            .color(theme.system_orange()),
+                        );
+                    }
+                }
+                Err(err) if !step.selected_transcript_segments.is_empty() => {
+                    card_ui.label(
+                        egui::RichText::new(err.to_string()).color(theme.system_red()),
+                    );
+                }
+                _ => {
+                    card_ui.label(
+                        egui::RichText::new(
+                            "Selecteer één of meer zinnen hierboven om direct het bijbehorende videomateriaal te selecteren.",
+                        )
+                        .color(theme.secondary_label()),
+                    );
+                }
+            }
+            if let Some(ref action_err) = step.last_action_error_nl {
+                card_ui.label(egui::RichText::new(action_err).color(theme.system_red()));
             }
         });
 
     ui.add_space(tokens.row_spacing);
 
-    let has_sel = resolved.is_some();
+    let has_sel = resolved_res.is_ok();
     ui.horizontal(|btn_ui| {
         let short_btn = MacButtonCell::new("Maak Short van Tekstselectie (Kernfragment)")
             .enabled(has_sel)
@@ -259,55 +289,5 @@ pub fn render_srt_and_tags_section(
         .placeholder("Voeg #hashtag toe...")
         .theme(theme)
         .show(ui);
-    }
-}
-
-impl StepShortsStudio {
-    fn apply_preview_update(&mut self, update: Step4PreviewUpdate, ctx: Option<&egui::Context>) {
-        self.is_generating_preview = false;
-        match update {
-            Step4PreviewUpdate::Generated {
-                frame_path,
-                frame_rgba,
-            } => {
-                let (w, h) = (frame_rgba.0, frame_rgba.1);
-                self.preview_frame_path = Some(frame_path);
-                if let Some(c) = ctx {
-                    self.preview_texture = Some(MediaPreviewWorker::upload_rgba_texture(
-                        c,
-                        "step4_short_preview",
-                        &frame_rgba,
-                    ));
-                }
-                self.preview_frame_rgba = Some(frame_rgba);
-                self.preview_status_nl = format!("9:16 Preview gerenderd ({w}x{h} px)");
-            }
-            Step4PreviewUpdate::Error(msg) => {
-                self.preview_status_nl = msg;
-            }
-        }
-    }
-
-    /// Polls non-blocking background 9:16 preview updates on each UI frame.
-    pub fn poll_preview_updates(&mut self, ctx: Option<&egui::Context>) {
-        if let Some(upd) = try_recv_arc(&self.preview_rx) {
-            self.apply_preview_update(upd, ctx);
-        }
-        if self.preview_texture.is_none() {
-            if let (Some(c), Some(ref rgba)) = (ctx, &self.preview_frame_rgba) {
-                self.preview_texture = Some(MediaPreviewWorker::upload_rgba_texture(
-                    c,
-                    "step4_short_preview",
-                    rgba,
-                ));
-            }
-        }
-    }
-
-    /// Waits up to `timeout` for the active background 9:16 preview job to complete.
-    pub fn wait_for_preview_updates(&mut self, timeout: Duration, ctx: Option<&egui::Context>) {
-        if let Some(upd) = recv_timeout_arc(&self.preview_rx, timeout) {
-            self.apply_preview_update(upd, ctx);
-        }
     }
 }

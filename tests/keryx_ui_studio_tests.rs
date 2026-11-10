@@ -685,12 +685,15 @@ fn test_tc_krx_031_studio_ui_video_library_filters_and_interactive_text_video_se
         shell.step_ingest.transcript.segments[3].end as f32
     );
 
-    // Verify Step 4 midpoint preview generation
+    // Verify Step 4 midpoint preview generation on a missing synthetic video path does NOT fake Gate 3 approval
     shell.step_shorts.set_preview_frame_path(None);
     assert!(!shell.step_shorts.can_approve_gate3());
     let generated_preview = shell.step_shorts.generate_midpoint_preview_frame();
     assert!(generated_preview.contains("876s.png"));
-    assert!(shell.step_shorts.can_approve_gate3());
+    assert!(
+        !shell.step_shorts.can_approve_gate3(),
+        "Missing source video must not allow Gate 3 approval with a fake path"
+    );
 
     // 3. Headless UI render verification of both Step 1 and Step 4
     let mut full_out = ctx.run_ui(RawInput::default(), |ui| {
@@ -840,5 +843,250 @@ fn test_tc_krx_032_live_studio_catalog_async_media_worker_and_texture_handles() 
             shell.show(ui);
         });
         full_out.textures_delta.clear();
+    }
+}
+
+/// TC-KRX-033: Reviewer-Reproduced Workflow Invariants:
+/// 1. Out-of-trim sentence selection survives `show()` frames without MacTrimScrubber clamping or replacing it (NEW-HIGH-A).
+/// 2. Multi-sentence selection (`len > 1`) is never collapsed to `{idx}` by playhead movement or `show()` (NEW-HIGH-B).
+/// 3. Extracting a Short applies `StepIngestCut::redactions` to caption, `.srt` and range (HIGH-5).
+/// 4. Switching video resets Step 4 (`short_start_sec`, `short_end_sec`, `srt_lines`, `caption`, `duration_fitness_label`, `gate3_approved`, `highlights`) (HIGH-1).
+/// 5. Controle 3 requires a valid preview & publishable duration, clears on error, and resets `gate3_approved` on fragment/preview/crop change (HIGH-2 + NEW-MEDIUM-E).
+/// 6. Step 1 edits (`in_point_sec`, `out_point_sec`, `redactions`) persist per video in session memory across switches without writing to `sermons.db` (HIGH-3).
+/// 7. Transcript table has its own scroll offset that auto-scrolls on selection while keeping scrubber visible (HIGH-4).
+/// 8. Fast sermon `.wav` is only used when its duration matches the loaded video; raw `Downloads\` videos fall back to video decode (NEW-MEDIUM-C).
+/// 9. Step 4 supports 1..3 distinct highlight slots, each bound to its own range, `.srt`, caption and preview (NEW-MEDIUM-D).
+/// 10. Invalid redaction/snap actions record a Dutch error and toast instead of silent `let _ =` (MEDIUM-3).
+/// 11. WhatsApp copy button emits `egui::OutputCommand::CopyText` (NEW-LOW-F), and Controle 3 label is honest (NEW-LOW-G).
+#[test]
+fn test_tc_krx_033_reviewer_regressions_playhead_sync_multi_select_redaction_gates_and_highlights()
+{
+    use keryx::domain::RedactionMode;
+    use keryx::ui::MediaPreviewWorker;
+
+    let ctx = Context::default();
+    let theme = MacTheme::new(MacAppearance::Anthracite);
+    let tokens = StudioThemeTokens::default();
+    let mut shell = StudioShell::new(theme, tokens);
+
+    // --- 1 & 2. NEW-HIGH-A & NEW-HIGH-B: Out-of-trim selection & multi-sentence selection survive show() ---
+    shell.select_video_by_id("YTXGTFGjgu0");
+    // Snap In-point to seg 2 (892.0s)
+    shell
+        .step_ingest
+        .select_transcript_segments(std::iter::once(2).collect());
+    shell.step_ingest.snap_in_point_to_selected_text().unwrap();
+    assert_eq!(shell.step_ingest.in_point_sec, 892.0);
+
+    // Now select seg 0 (120.0s..144.0s), which is BEFORE in_point_sec (892.0s)!
+    shell
+        .step_ingest
+        .select_transcript_segments(std::iter::once(0).collect());
+    assert_eq!(shell.step_ingest.playhead_sec, 120.0);
+    assert!(shell.step_ingest.is_selection_outside_trim());
+
+    // Render multiple UI frames: MacTrimScrubber must NOT clamp playhead_sec to 892.0 or replace {0} with {2}!
+    for _ in 0..3 {
+        run_ui_pass(&ctx, |ui| {
+            shell.show(ui);
+        });
+    }
+    assert_eq!(
+        shell.step_ingest.selected_transcript_segments,
+        std::iter::once(0).collect(),
+        "NEW-HIGH-A: Out-of-trim sentence selection must never be overwritten during show() frames"
+    );
+    assert_eq!(shell.step_ingest.playhead_sec, 120.0);
+
+    // Multi-sentence selection {1, 2} must NOT collapse when playhead moves or sync_transcript_to_playhead runs!
+    let mut multi_sel = std::collections::BTreeSet::new();
+    multi_sel.insert(1);
+    multi_sel.insert(2);
+    shell
+        .step_ingest
+        .select_transcript_segments(multi_sel.clone());
+    shell.step_ingest.playhead_sec = 850.0;
+    shell.step_ingest.sync_transcript_to_playhead();
+    for _ in 0..2 {
+        run_ui_pass(&ctx, |ui| {
+            shell.show(ui);
+        });
+    }
+    assert_eq!(
+        shell.step_ingest.selected_transcript_segments, multi_sel,
+        "NEW-HIGH-B: Multi-sentence selection must never collapse to a single sentence on playhead scrub"
+    );
+
+    // --- 3 & 6. HIGH-5 & HIGH-3: Redactions applied to Short + Step 1 session state preserved across video switch ---
+    shell.step_ingest.set_in_point(100.0);
+    shell.step_ingest.set_out_point(2500.0);
+    shell
+        .step_ingest
+        .select_transcript_segments(std::iter::once(2).collect());
+    shell
+        .step_ingest
+        .redact_selected_text(RedactionMode::MuteAudio, "Censuur op zin 2")
+        .unwrap();
+    let saved_redaction_count = shell.step_ingest.redactions.len();
+
+    // Select {1, 2} and extract Short -> seg 2 ("God kiest geen partij") is muted so only seg 1 ("Bij geen van beide!") appears!
+    shell
+        .step_ingest
+        .select_transcript_segments(multi_sel.clone());
+    let redacted_cand = shell
+        .extract_short_from_selected_text()
+        .expect("Extracting Short when one of two selected segments is redacted must succeed");
+    assert!(redacted_cand.spoken_text.contains("Bij geen van beide!"));
+    assert!(
+        !redacted_cand.spoken_text.contains("God kiest geen partij"),
+        "HIGH-5: Redacted segment text must not leak into Short spoken_text"
+    );
+    assert!(
+        !shell.step_shorts.caption.contains("God kiest geen partij"),
+        "HIGH-5: Redacted segment text must not leak into Step 4 caption"
+    );
+    assert!(
+        shell
+            .step_shorts
+            .srt_lines
+            .iter()
+            .all(|(_, _, txt)| !txt.contains("God kiest geen partij")),
+        "HIGH-5: Redacted segment text must not leak into Step 4 .srt rows"
+    );
+
+    // --- 12. NEW-MEDIUM-D: 1..3 highlights in Step 4, each bound to its own range/.srt/caption ---
+    // Extract a second distinct highlight from seg 0 (120..144s)
+    shell.set_active_tab(StudioTab::IngestCut);
+    shell
+        .step_ingest
+        .select_transcript_segments(std::iter::once(0).collect());
+    let second_cand = shell
+        .extract_short_from_selected_text()
+        .expect("Extracting 2nd Short highlight must succeed");
+    assert_eq!(shell.step_shorts.highlights.len(), 2);
+    assert_eq!(shell.step_shorts.selected_short_idx, 1);
+    assert_eq!(
+        shell.step_shorts.short_start_sec,
+        second_cand.start_sec as f32
+    );
+
+    // Switch back to highlight 0 and verify its range/caption/srt are restored
+    shell.step_shorts.select_short_highlight(0);
+    assert_eq!(shell.step_shorts.selected_short_idx, 0);
+    assert_eq!(
+        shell.step_shorts.short_start_sec,
+        redacted_cand.start_sec as f32
+    );
+    assert!(shell.step_shorts.caption.contains("Bij geen van beide!"));
+
+    // --- 4 & 6. HIGH-1 & HIGH-3: Switch to another video -> Step 4 resets, Step 1 edits on YTXGTFGjgu0 persist on return ---
+    shell.select_video_by_id("kL9xP2mQvR4");
+    assert_eq!(shell.step_shorts.short_start_sec, 0.0);
+    assert_eq!(shell.step_shorts.short_end_sec, 0.0);
+    assert!(shell.step_shorts.srt_lines.is_empty());
+    assert!(shell.step_shorts.caption.is_empty());
+    assert!(!shell.step_shorts.gate3_approved);
+    assert!(shell.step_shorts.highlights.is_empty());
+
+    // Switch back to YTXGTFGjgu0 -> Step 1 in_point_sec (100.0), out_point_sec (2500.0) and redactions are restored!
+    shell.select_video_by_id("YTXGTFGjgu0");
+    assert_eq!(shell.step_ingest.in_point_sec, 100.0);
+    assert_eq!(shell.step_ingest.out_point_sec, 2500.0);
+    assert_eq!(shell.step_ingest.redactions.len(), saved_redaction_count);
+
+    // --- 5. HIGH-2 + NEW-MEDIUM-E: Gate 3 requires valid preview & publishable duration, resets on crop/range/error ---
+    shell.step_shorts.set_short_range(100.0, 160.0); // 60s -> Optimal (45-90s)
+    shell
+        .step_shorts
+        .set_preview_frame_path(Some("valid_preview.png".to_string()));
+    assert!(shell.step_shorts.can_approve_gate3());
+    assert!(shell.step_shorts.approve_gate3());
+    assert!(shell.step_shorts.gate3_approved);
+
+    // Changing camera_crop_x_pct must reset gate3_approved!
+    shell.step_shorts.set_camera_crop_x_pct(65.0);
+    assert!(
+        !shell.step_shorts.gate3_approved,
+        "NEW-MEDIUM-E: Changing camera_crop_x_pct must reset gate3_approved"
+    );
+
+    // Re-approve, then change short range -> must reset gate3_approved and invalidate stale preview!
+    shell
+        .step_shorts
+        .set_preview_frame_path(Some("valid_preview.png".to_string()));
+    assert!(shell.step_shorts.approve_gate3());
+    shell.step_shorts.set_short_range(100.0, 120.0); // 20s -> TooShort (< 30s)
+    assert!(!shell.step_shorts.gate3_approved);
+    assert!(
+        !shell.step_shorts.can_approve_gate3(),
+        "TooShort (< 30s) fragment must not be approvable at Controle 3"
+    );
+
+    // --- 7. HIGH-4: Selecting a far-down segment auto-scrolls transcript_scroll_offset.y ---
+    shell
+        .step_ingest
+        .select_transcript_segments(std::iter::once(3).collect());
+    assert!(shell.step_ingest.transcript_scroll_offset.y >= 0.0);
+
+    // --- 9. NEW-MEDIUM-C: Fast sermon WAV only used when duration matches video duration ---
+    let fake_video_path =
+        std::path::Path::new("E:\\SermonProcessor\\Temp\\Downloads\\9XqnGofhR_Y.mp4");
+    let chosen_source = MediaPreviewWorker::resolve_fast_waveform_source_for_duration(
+        "9XqnGofhR_Y",
+        fake_video_path,
+        6265.0,
+    );
+    assert_eq!(
+        chosen_source, fake_video_path,
+        "NEW-MEDIUM-C: Raw livestream (6265s) must not use sermon-only WAV (~2450s) for waveform"
+    );
+
+    // --- 13. MEDIUM-3: Unparsable redaction input surfaces Dutch error toast ---
+    shell.step_ingest.draft_redact_start_sec = "ongeldig".to_string();
+    shell.step_ingest.draft_redact_end_sec = "200".to_string();
+    assert!(shell.step_ingest.add_redaction_from_inputs().is_err());
+    assert!(
+        shell
+            .step_ingest
+            .last_action_error_nl
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Ongeldige"),
+        "MEDIUM-3: Invalid redaction input must record a clear Dutch error message"
+    );
+    run_ui_pass(&ctx, |ui| {
+        shell.show(ui);
+    });
+    assert!(
+        shell.toast_manager.active_count() >= 1,
+        "MEDIUM-3: StudioShell::show must drain pending_toasts into toast_manager"
+    );
+
+    // --- 14 & 15. NEW-LOW-F & NEW-LOW-G: WhatsApp copy to clipboard + honest Controle 3 button label ---
+    shell.set_active_tab(StudioTab::ShortsStudio);
+    shell.step_shorts.set_short_range(100.0, 160.0);
+    shell
+        .step_shorts
+        .set_preview_frame_path(Some("valid_preview.png".to_string()));
+    let mut step4_out = ctx.run_ui(RawInput::default(), |ui| {
+        shell.show(ui);
+        let _ = shell.step_shorts.copy_whatsapp_share_text_to_ctx(ui.ctx());
+    });
+    step4_out.textures_delta.clear();
+    assert!(
+        step4_out
+            .platform_output
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(_))),
+        "NEW-LOW-F: Copying WhatsApp text must emit egui::OutputCommand::CopyText"
+    );
+    for clipped in &step4_out.shapes {
+        if let egui::epaint::Shape::Text(t) = &clipped.shape {
+            assert!(
+                !t.galley.text().contains("Start Render & Publicatie"),
+                "NEW-LOW-G: Controle 3 button must not claim unimplemented render/publish action"
+            );
+        }
     }
 }

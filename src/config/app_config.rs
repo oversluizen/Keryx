@@ -152,13 +152,16 @@ pub struct OpenMicPresetConfig {
 /// Video and audio encoding constraints for Shorts generation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShortsConstraintsConfig {
-    /// Minimum allowed duration in seconds.
+    /// Hard minimum duration in seconds for 4-platform socials publishing (`30.0`).
+    #[serde(default = "ShortsConstraintsConfig::default_hard_min_seconds")]
+    pub hard_min_seconds: f64,
+    /// Optimal minimum target duration in seconds (`45.0`).
     pub target_min_seconds: f64,
-    /// Optimal upper target duration in seconds.
+    /// Optimal upper target duration in seconds (`90.0`).
     pub target_optimal_max_seconds: f64,
-    /// Instagram Reel maximum duration recommendation.
+    /// Instagram Reel maximum duration recommendation (`90.0`).
     pub instagram_reel_recommended_max_seconds: f64,
-    /// Hard YouTube Shorts duration limit in seconds.
+    /// Hard 4-platform Shorts duration limit in seconds (`90.0`, bounded by Facebook Reels API).
     pub youtube_short_hard_max_seconds: f64,
     /// Constant Rate Factor for x264 video encoding.
     pub video_crf: u32,
@@ -166,13 +169,28 @@ pub struct ShortsConstraintsConfig {
     pub audio_bitrate_kbps: u32,
 }
 
+impl ShortsConstraintsConfig {
+    /// Default hard minimum duration (`30.0` seconds).
+    pub fn default_hard_min_seconds() -> f64 {
+        30.0
+    }
+
+    /// Loads `shorts_constraints` from `config/keryx_config.json` as the single source of truth.
+    pub fn load_or_default() -> Self {
+        KeryxConfig::load_from_path(Path::new("config/keryx_config.json"))
+            .map(|c| c.shorts_constraints)
+            .unwrap_or_default()
+    }
+}
+
 impl Default for ShortsConstraintsConfig {
     fn default() -> Self {
         Self {
-            target_min_seconds: 60.0,
+            hard_min_seconds: 30.0,
+            target_min_seconds: 45.0,
             target_optimal_max_seconds: 90.0,
             instagram_reel_recommended_max_seconds: 90.0,
-            youtube_short_hard_max_seconds: 180.0,
+            youtube_short_hard_max_seconds: 90.0,
             video_crf: 21,
             audio_bitrate_kbps: 192,
         }
@@ -305,6 +323,16 @@ impl TimeScales {
     /// Low-rate mono PCM sample rate in Hz for fast audio waveform extraction (`100`).
     pub fn waveform_sample_rate_hz() -> u32 {
         100
+    }
+
+    /// Maximum allowed duration difference in seconds between a fast sermon WAV and a video (`2.0`).
+    pub fn waveform_duration_tolerance_sec() -> f64 {
+        2.0
+    }
+
+    /// Maximum number of Short highlights per sermon in Step 4 (`3`).
+    pub fn max_short_highlights() -> usize {
+        3
     }
 }
 

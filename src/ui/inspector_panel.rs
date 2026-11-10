@@ -283,20 +283,21 @@ pub(crate) fn render_socials_and_schedule_section(
         )
         .clicked()
     {
-        let _ = step.copy_whatsapp_share_text();
+        let _ = step.copy_whatsapp_share_text_to_ctx(ui.ctx());
     }
 
     ui.add_space(tokens.panel_padding);
     let gate3_label = if step.gate3_approved {
-        "Controle 3: Goedgekeurd (Shorts & Socials)"
+        "Controle 3: 9:16 Preview & Metadata Goedgekeurd (Gereed voor Render-fase)"
     } else if step.can_approve_gate3() {
-        "Keur Controle 3 Goed (Start Render & Publicatie)"
+        "Keur Controle 3 Goed (Bevestig 9:16 Preview & Metadata)"
     } else {
-        "Controle 3 Vergrendeld (Vereist eerst Preview-frame)"
+        "Controle 3 Vergrendeld (Vereist 9:16 Preview-frame & Duur 30-90s)"
     };
     if ui
         .add(
             MacButtonCell::new(gate3_label)
+                .enabled(step.can_approve_gate3())
                 .selected(step.gate3_approved)
                 .theme(theme),
         )

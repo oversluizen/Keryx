@@ -222,9 +222,6 @@ pub fn seed_workflow_steps(
     step4.add_yt_tag("Geloof");
     step4.add_ig_hashtag("#preek");
     step4.add_ig_hashtag("#bijbel");
-    step4.set_preview_frame_path(Some(
-        "D:\\Video\\shorts_preview_YTXGTFGjgu0_01.png".to_string(),
-    ));
 
     (step1, step2, step3, step4)
 }
@@ -255,12 +252,7 @@ pub fn load_or_seed_workflow_steps(
                     step2.zone_split_sec = entry.zone_split_sec as f32;
                     step3.youtube_title =
                         format!("{} — {}", entry.title_and_scripture(), entry.speaker);
-                    if !entry.short_titles.is_empty() {
-                        step4.shorts_titles = entry.short_titles;
-                    }
-                    step4.selected_short_idx = 0;
-                    step4.source_video_path = step1.video_path.clone();
-                    step4.set_preview_frame_path(None);
+                    step4.reset_for_video(step1.video_path.clone(), entry.short_titles);
                 }
             }
         }

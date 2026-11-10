@@ -122,6 +122,10 @@ pub struct StudioThemeTokens {
     pub third_sermon_out_sec: f32,
     /// Third catalog video zone split in seconds (240.0s).
     pub third_sermon_zone_split_sec: f32,
+    /// Maximum viewport height of the Step 1 video library scroll area (180.0pt).
+    pub library_scroll_max_height: f32,
+    /// Maximum viewport height of the Step 1 transcript selector scroll area (260.0pt).
+    pub transcript_scroll_max_height: f32,
     /// 64-sample normalized audio waveform profile for sermons.
     pub sample_waveform: Vec<f32>,
 }
@@ -199,6 +203,8 @@ impl Default for StudioThemeTokens {
             third_sermon_in_sec: 60.0,
             third_sermon_out_sec: 2340.0,
             third_sermon_zone_split_sec: 240.0,
+            library_scroll_max_height: 180.0,
+            transcript_scroll_max_height: 260.0,
             sample_waveform: generate_sample_sermon_waveform(),
         }
     }
