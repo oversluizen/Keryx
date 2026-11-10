@@ -22,6 +22,8 @@ pub struct ShortHighlightSlot {
     pub start_sec: f32,
     /// End timestamp in seconds within the source sermon video.
     pub end_sec: f32,
+    /// Net effective duration in seconds (accounting for interior `SpliceCut` redactions).
+    pub duration_sec: f32,
     /// Dutch duration fitness label (`30 / 45 / 90 s` standard).
     pub duration_fitness_label: String,
     /// Word-timed `(start_tc, end_tc, text)` `.srt` subtitle rows for this highlight.
@@ -36,17 +38,41 @@ pub struct ShortHighlightSlot {
     pub preview_texture: Option<egui::TextureHandle>,
     /// Dutch status message for this highlight's 9:16 preview.
     pub preview_status_nl: String,
+    /// Horizontal camera crop focus percentage (`0.0..=100.0`) for this highlight.
+    pub camera_crop_x_pct: f32,
     /// Human Controle 3 approval state for this highlight.
     pub gate3_approved: bool,
 }
 
 impl ShortHighlightSlot {
+    /// Creates an unpopulated placeholder slot for `title`.
+    pub fn empty_with_title(title: String, crop_x_pct: f32) -> Self {
+        Self {
+            title,
+            start_sec: 0.0,
+            end_sec: 0.0,
+            duration_sec: 0.0,
+            duration_fitness_label: "Geen fragment geselecteerd".to_string(),
+            srt_lines: Vec::new(),
+            caption: String::new(),
+            preview_frame_path: None,
+            preview_frame_rgba: None,
+            preview_texture: None,
+            preview_status_nl:
+                "Selecteer een kernfragment in Stap 1 en genereer een 9:16 preview-frame"
+                    .to_string(),
+            camera_crop_x_pct: crop_x_pct,
+            gate3_approved: false,
+        }
+    }
+
     /// Creates a new highlight slot from an extracted [`ShortHighlightCandidate`].
-    pub fn from_candidate(candidate: &ShortHighlightCandidate) -> Self {
+    pub fn from_candidate(candidate: &ShortHighlightCandidate, crop_x_pct: f32) -> Self {
         Self {
             title: candidate.title.clone(),
             start_sec: candidate.start_sec as f32,
             end_sec: candidate.end_sec as f32,
+            duration_sec: candidate.duration_sec.max(0.0) as f32,
             duration_fitness_label: candidate.fitness.label_nl().to_string(),
             srt_lines: candidate.srt_rows.clone(),
             caption: candidate.spoken_text.clone(),
@@ -54,6 +80,7 @@ impl ShortHighlightSlot {
             preview_frame_rgba: None,
             preview_texture: None,
             preview_status_nl: "Druk op 'Genereer Preview-frame' voor 9:16 weergave".to_string(),
+            camera_crop_x_pct: crop_x_pct,
             gate3_approved: false,
         }
     }
@@ -62,7 +89,7 @@ impl ShortHighlightSlot {
 impl StepShortsStudio {
     /// Evaluates the current fragment duration against the loaded [`ShortsConstraintsConfig`].
     pub fn current_duration_fitness(&self) -> ShortDurationFitness {
-        let dur = (self.short_end_sec - self.short_start_sec).max(0.0) as f64;
+        let dur = self.short_duration_sec.max(0.0) as f64;
         ShortDurationFitness::evaluate(dur, &self.shorts_constraints)
     }
 
@@ -70,6 +97,7 @@ impl StepShortsStudio {
     pub fn set_short_range(&mut self, start_sec: f32, end_sec: f32) {
         self.short_start_sec = start_sec.max(0.0);
         self.short_end_sec = end_sec.max(self.short_start_sec);
+        self.short_duration_sec = (self.short_end_sec - self.short_start_sec).max(0.0);
         self.duration_fitness_label = self.current_duration_fitness().label_nl().to_string();
         self.clear_preview_and_gate3();
         self.sync_active_slot_from_fields();
@@ -79,6 +107,8 @@ impl StepShortsStudio {
         self.preview_frame_path = None;
         self.preview_frame_rgba = None;
         self.preview_texture = None;
+        self.preview_rx = None;
+        self.is_generating_preview = false;
         self.gate3_approved = false;
     }
 
@@ -87,6 +117,7 @@ impl StepShortsStudio {
         if let Some(slot) = self.highlights.get_mut(self.selected_short_idx) {
             slot.start_sec = self.short_start_sec;
             slot.end_sec = self.short_end_sec;
+            slot.duration_sec = self.short_duration_sec;
             slot.duration_fitness_label = self.duration_fitness_label.clone();
             slot.srt_lines = self.srt_lines.clone();
             slot.caption = self.caption.clone();
@@ -94,17 +125,30 @@ impl StepShortsStudio {
             slot.preview_frame_rgba = self.preview_frame_rgba.clone();
             slot.preview_texture = self.preview_texture.clone();
             slot.preview_status_nl = self.preview_status_nl.clone();
+            slot.camera_crop_x_pct = self.camera_crop_x_pct;
             slot.gate3_approved = self.gate3_approved;
         }
     }
 
     /// Loads the highlight slot at `idx` (`0..highlights.len()`) into the active `StepShortsStudio` fields.
     pub fn select_short_highlight(&mut self, idx: usize) {
+        if self.highlights.len() < self.shorts_titles.len() {
+            for i in self.highlights.len()..self.shorts_titles.len() {
+                let title = self.shorts_titles[i].clone();
+                self.highlights.push(ShortHighlightSlot::empty_with_title(
+                    title,
+                    self.camera_crop_x_pct,
+                ));
+            }
+        }
         self.sync_active_slot_from_fields();
         self.selected_short_idx = idx;
+        self.preview_rx = None;
+        self.is_generating_preview = false;
         if let Some(slot) = self.highlights.get(idx).cloned() {
             self.short_start_sec = slot.start_sec;
             self.short_end_sec = slot.end_sec;
+            self.short_duration_sec = slot.duration_sec;
             self.duration_fitness_label = slot.duration_fitness_label;
             self.srt_lines = slot.srt_lines;
             self.caption = slot.caption;
@@ -112,6 +156,7 @@ impl StepShortsStudio {
             self.preview_frame_rgba = slot.preview_frame_rgba;
             self.preview_texture = slot.preview_texture;
             self.preview_status_nl = slot.preview_status_nl;
+            self.camera_crop_x_pct = slot.camera_crop_x_pct;
             self.gate3_approved = slot.gate3_approved;
         }
     }
@@ -119,11 +164,12 @@ impl StepShortsStudio {
     /// Applies a [`ShortHighlightCandidate`] extracted from a sermon text selection into one of `1..=3` highlight slots.
     pub fn apply_short_candidate(&mut self, candidate: &ShortHighlightCandidate) {
         self.sync_active_slot_from_fields();
-        let new_slot = ShortHighlightSlot::from_candidate(candidate);
+        let new_slot = ShortHighlightSlot::from_candidate(candidate, self.camera_crop_x_pct);
         let max_slots = TimeScales::max_short_highlights();
 
         if let Some(pos) = self.highlights.iter().position(|h| {
             h.title == candidate.title
+                || (h.duration_sec == 0.0 && h.srt_lines.is_empty())
                 || ((h.start_sec - candidate.start_sec as f32).abs() <= 0.5
                     && (h.end_sec - candidate.end_sec as f32).abs() <= 0.5)
         }) {
@@ -142,9 +188,11 @@ impl StepShortsStudio {
         if let Some(slot) = self.highlights.get(self.selected_short_idx).cloned() {
             self.short_start_sec = slot.start_sec;
             self.short_end_sec = slot.end_sec;
+            self.short_duration_sec = slot.duration_sec;
             self.duration_fitness_label = slot.duration_fitness_label;
             self.srt_lines = slot.srt_lines;
             self.caption = slot.caption;
+            self.camera_crop_x_pct = slot.camera_crop_x_pct;
         }
         let _ = self.generate_midpoint_preview_frame();
     }
@@ -157,12 +205,11 @@ impl StepShortsStudio {
         self.source_video_path = source_video_path;
         self.short_start_sec = 0.0;
         self.short_end_sec = 0.0;
+        self.short_duration_sec = 0.0;
         self.duration_fitness_label = "Geen fragment geselecteerd".to_string();
         self.srt_lines.clear();
         self.caption.clear();
         self.clear_preview_and_gate3();
-        self.preview_rx = None;
-        self.is_generating_preview = false;
         self.preview_status_nl =
             "Selecteer een kernfragment in Stap 1 en genereer een 9:16 preview-frame".to_string();
         self.whatsapp_share_copied = false;
@@ -185,11 +232,14 @@ impl StepShortsStudio {
         )
     }
 
-    /// Controle 3 invariant: requires a generated preview frame path, no in-flight preview job, and a publishable duration (`30..=90s`).
+    /// Controle 3 invariant: requires a real extracted preview frame (or decoded pixels), no in-flight preview job, and a publishable duration (`30..=90s`).
     pub fn can_approve_gate3(&self) -> bool {
-        self.preview_frame_path
-            .as_ref()
-            .is_some_and(|p| !p.trim().is_empty())
+        let has_real_preview = self.preview_frame_rgba.is_some()
+            || self
+                .preview_frame_path
+                .as_ref()
+                .is_some_and(|p| !p.trim().is_empty() && Path::new(p).exists());
+        has_real_preview
             && !self.is_generating_preview
             && self.current_duration_fitness().is_publishable()
     }

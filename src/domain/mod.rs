@@ -141,9 +141,10 @@ pub(crate) fn build_srt_rows_for_span(
         let rel_end = (seg.end - base_start_sec).max(rel_start);
         let text_words: Vec<&str> = seg.text.split_whitespace().collect();
         if !seg.words.is_empty() && seg.words.len() == text_words.len() {
+            let norm_words = normalize_segment_word_timings(seg);
             let mut group: Vec<&WhisperWord> = Vec::new();
             let mut cur_len = 0usize;
-            for w in &seg.words {
+            for w in &norm_words {
                 let wlen = w.word.trim().len();
                 if group.is_empty() || cur_len + 1 + wlen <= limit {
                     cur_len = if group.is_empty() {
@@ -192,6 +193,29 @@ pub(crate) fn build_srt_rows_for_span(
         }
     }
     rows
+}
+
+fn normalize_segment_word_timings(seg: &WhisperSegment) -> Vec<WhisperWord> {
+    if seg.words.len() <= 1 {
+        return seg.words.clone();
+    }
+    let mut words = seg.words.clone();
+    let is_unaligned = |w: &WhisperWord| w.start == seg.start && w.end == seg.end;
+    let mut prev_end = seg.start;
+    for idx in 0..words.len() {
+        if is_unaligned(&words[idx]) {
+            let next_start = words[idx + 1..]
+                .iter()
+                .find(|w| !is_unaligned(w))
+                .map(|w| w.start)
+                .unwrap_or(seg.end)
+                .max(prev_end);
+            words[idx].start = prev_end;
+            words[idx].end = next_start;
+        }
+        prev_end = words[idx].end.max(prev_end);
+    }
+    words
 }
 
 fn push_word_srt_group(

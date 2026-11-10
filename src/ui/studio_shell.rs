@@ -174,8 +174,10 @@ impl StudioShell {
             .find(|e| e.video_id == self.step_ingest.active_video_id)
         {
             self.step_audio.zone_split_sec = entry.zone_split_sec as f32;
+            self.step_audio.gate1_approved = false;
             self.step_text.youtube_title =
                 format!("{} — {}", entry.title_and_scripture(), entry.speaker);
+            self.step_text.gate2_approved = false;
             self.step_shorts.reset_for_video(
                 self.step_ingest.video_path.clone(),
                 entry.short_titles.clone(),

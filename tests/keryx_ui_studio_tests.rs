@@ -326,8 +326,18 @@ fn test_tc_krx_021_shorts_studio_and_preview_gate() {
         step4.show(ui, &theme, &tokens);
     });
 
-    // Provide preview frame path
+    // Provide a fake nonexistent preview frame path -> Gate 3 MUST REMAIN BLOCKED (HIGH-2)
     step4.set_preview_frame_path(Some("D:\\Video\\shorts_preview_frame_01.png".to_string()));
+    assert!(
+        !step4.can_approve_gate3(),
+        "HIGH-2: Fake nonexistent preview path on disk must never allow Gate 3 approval"
+    );
+
+    // Provide a real existing preview file on disk -> Gate 3 becomes approvable
+    let tmp_dir = tempfile::tempdir().expect("tempdir must succeed");
+    let real_preview_file = tmp_dir.path().join("shorts_preview_frame_01.png");
+    std::fs::write(&real_preview_file, b"PNG_PREVIEW_STUB").expect("write preview stub");
+    step4.set_preview_frame_path(Some(real_preview_file.to_string_lossy().into_owned()));
     assert!(step4.can_approve_gate3());
 
     // Approve Gate 3
@@ -741,6 +751,19 @@ fn test_tc_krx_032_live_studio_catalog_async_media_worker_and_texture_handles() 
             shell.step_ingest.catalog.len() >= 200,
             "StudioShell::new_with_paths must load real sermons/videos from sermons.db"
         );
+        // HIGH-3 regression: live catalog entry for YTXGTFGjgu0 must NOT be overwritten by synthetic seed values on startup!
+        assert_eq!(
+            shell.step_ingest.in_point_sec, 0.0,
+            "HIGH-3: Live YTXGTFGjgu0 in_point_sec must start at 0.0 from DB, not synthetic seed 120.0"
+        );
+        assert_eq!(
+            shell.step_ingest.out_point_sec, 3849.0,
+            "HIGH-3: Live YTXGTFGjgu0 out_point_sec must start at 3849.0 from DB, not synthetic seed 2480.0"
+        );
+        assert!(
+            shell.step_ingest.redactions.is_empty(),
+            "HIGH-3: Live YTXGTFGjgu0 redactions must start empty on first load, not polluted by synthetic seed redaction"
+        );
 
         // Rapidly switch from YTXGTFGjgu0 (while background inspection is in flight) to wAg6W4pCWNk (no local MP4)
         shell.select_video_by_id("wAg6W4pCWNk");
@@ -953,6 +976,11 @@ fn test_tc_krx_033_reviewer_regressions_playhead_sync_multi_select_redaction_gat
             .all(|(_, _, txt)| !txt.contains("God kiest geen partij")),
         "HIGH-5: Redacted segment text must not leak into Step 4 .srt rows"
     );
+    assert_eq!(
+        redacted_cand.end_sec, 892.0,
+        "HIGH-5: Trailing MuteAudio segment (892..912s) must tighten Short end_sec to 892.0s"
+    );
+    assert_eq!(shell.step_shorts.short_end_sec, 892.0);
 
     // --- 12. NEW-MEDIUM-D: 1..3 highlights in Step 4, each bound to its own range/.srt/caption ---
     // Extract a second distinct highlight from seg 0 (120..144s)
@@ -995,25 +1023,45 @@ fn test_tc_krx_033_reviewer_regressions_playhead_sync_multi_select_redaction_gat
     assert_eq!(shell.step_ingest.redactions.len(), saved_redaction_count);
 
     // --- 5. HIGH-2 + NEW-MEDIUM-E: Gate 3 requires valid preview & publishable duration, resets on crop/range/error ---
+    let tmp_dir = tempfile::tempdir().expect("tempdir");
+    let real_preview_path = tmp_dir
+        .path()
+        .join("valid_preview.png")
+        .to_string_lossy()
+        .into_owned();
+    std::fs::write(&real_preview_path, b"PNG_DATA").expect("write preview stub");
+
     shell.step_shorts.set_short_range(100.0, 160.0); // 60s -> Optimal (45-90s)
+                                                     // Fake nonexistent path must NOT be approvable
     shell
         .step_shorts
-        .set_preview_frame_path(Some("valid_preview.png".to_string()));
+        .set_preview_frame_path(Some("nonexistent_fake_preview.png".to_string()));
+    assert!(
+        !shell.step_shorts.can_approve_gate3(),
+        "HIGH-2: Nonexistent preview file must not be approvable"
+    );
+    shell
+        .step_shorts
+        .set_preview_frame_path(Some(real_preview_path.clone()));
     assert!(shell.step_shorts.can_approve_gate3());
     assert!(shell.step_shorts.approve_gate3());
     assert!(shell.step_shorts.gate3_approved);
 
-    // Changing camera_crop_x_pct must reset gate3_approved!
+    // Changing camera_crop_x_pct must reset gate3_approved AND invalidate stale preview!
     shell.step_shorts.set_camera_crop_x_pct(65.0);
     assert!(
         !shell.step_shorts.gate3_approved,
         "NEW-MEDIUM-E: Changing camera_crop_x_pct must reset gate3_approved"
     );
+    assert!(
+        !shell.step_shorts.can_approve_gate3(),
+        "NEW-MEDIUM-E: Changing camera_crop_x_pct must clear the stale preview from the previous crop so Controle 3 cannot be re-approved without a fresh preview"
+    );
 
     // Re-approve, then change short range -> must reset gate3_approved and invalidate stale preview!
     shell
         .step_shorts
-        .set_preview_frame_path(Some("valid_preview.png".to_string()));
+        .set_preview_frame_path(Some(real_preview_path.clone()));
     assert!(shell.step_shorts.approve_gate3());
     shell.step_shorts.set_short_range(100.0, 120.0); // 20s -> TooShort (< 30s)
     assert!(!shell.step_shorts.gate3_approved);
@@ -1022,11 +1070,48 @@ fn test_tc_krx_033_reviewer_regressions_playhead_sync_multi_select_redaction_gat
         "TooShort (< 30s) fragment must not be approvable at Controle 3"
     );
 
-    // --- 7. HIGH-4: Selecting a far-down segment auto-scrolls transcript_scroll_offset.y ---
+    // --- 7. HIGH-4: Transcript scroll accounts for table_header_height and Step 1 fits in 1280x840 viewport ---
+    let hdr_h = StudioThemeTokens::default().table_header_height;
+    let row_h = StudioThemeTokens::default().table_row_height;
+    shell.step_ingest.transcript_scroll_offset.y = hdr_h + 2.0 * row_h;
     shell
         .step_ingest
-        .select_transcript_segments(std::iter::once(3).collect());
-    assert!(shell.step_ingest.transcript_scroll_offset.y >= 0.0);
+        .select_transcript_segments(std::iter::once(2).collect());
+    assert_eq!(
+        shell.step_ingest.transcript_scroll_offset.y,
+        hdr_h + 2.0 * row_h,
+        "HIGH-4: Selecting the top visible row below table_header_height must not jump transcript_scroll_offset.y"
+    );
+    shell.set_active_tab(StudioTab::IngestCut);
+    let mut step1_viewport_out = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 840.0),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            shell.show(ui);
+        },
+    );
+    step1_viewport_out.textures_delta.clear();
+    let maak_short_y = step1_viewport_out
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::epaint::Shape::Text(t)
+                if t.galley.text().contains("Maak Short van Tekstselectie") =>
+            {
+                Some(t.pos.y)
+            }
+            _ => None,
+        })
+        .expect("Maak Short button must render in Step 1");
+    assert!(
+        maak_short_y < 820.0,
+        "HIGH-4: Scrubber, frame preview, transcript table and Maak Short button must all fit inside the 840pt window without overflowing, got y={maak_short_y}"
+    );
 
     // --- 9. NEW-MEDIUM-C: Fast sermon WAV only used when duration matches video duration ---
     let fake_video_path =
@@ -1040,8 +1125,39 @@ fn test_tc_krx_033_reviewer_regressions_playhead_sync_multi_select_redaction_gat
         chosen_source, fake_video_path,
         "NEW-MEDIUM-C: Raw livestream (6265s) must not use sermon-only WAV (~2450s) for waveform"
     );
+    let expected_wav_path =
+        std::path::Path::new("E:\\SermonProcessor\\Temp\\Audio\\YTXGTFGjgu0_enhanced_16k.wav");
+    if expected_wav_path.is_file() {
+        let clip_video_path =
+            std::path::Path::new("E:\\SermonProcessor\\Temp\\Clips\\YTXGTFGjgu0_sermon.mp4");
+        let chosen_fast = MediaPreviewWorker::resolve_fast_waveform_source_for_duration(
+            "YTXGTFGjgu0",
+            clip_video_path,
+            3849.0,
+        );
+        assert_eq!(
+            chosen_fast, expected_wav_path,
+            "NEW-MEDIUM-C: Clipped sermon (3849s) matching enhanced_16k.wav (~3849s) must use the fast .wav file"
+        );
+    }
 
-    // --- 13. MEDIUM-3: Unparsable redaction input surfaces Dutch error toast ---
+    // --- 13. MEDIUM-3: Unparsable or invalid redaction input surfaces Dutch error toast ---
+    let bad_plan_err = keryx::domain::RedactionPlan::new(
+        100.0,
+        500.0,
+        vec![keryx::domain::RedactionSegment::new(
+            300.0,
+            250.0,
+            RedactionMode::SpliceCut,
+            "Omgekeerd",
+        )],
+    )
+    .expect_err("start >= end must fail");
+    assert!(
+        bad_plan_err.to_string().contains("groter")
+            || bad_plan_err.to_string().contains("eindtijd"),
+        "MEDIUM-3: RedactionPlan validation error must be in Dutch, got: {bad_plan_err}"
+    );
     shell.step_ingest.draft_redact_start_sec = "ongeldig".to_string();
     shell.step_ingest.draft_redact_end_sec = "200".to_string();
     assert!(shell.step_ingest.add_redaction_from_inputs().is_err());
@@ -1064,10 +1180,28 @@ fn test_tc_krx_033_reviewer_regressions_playhead_sync_multi_select_redaction_gat
 
     // --- 14 & 15. NEW-LOW-F & NEW-LOW-G: WhatsApp copy to clipboard + honest Controle 3 button label ---
     shell.set_active_tab(StudioTab::ShortsStudio);
-    shell.step_shorts.set_short_range(100.0, 160.0);
+    let spliced_cand = keryx::domain::ShortHighlightCandidate {
+        title: "Gezuiverd kernfragment".to_string(),
+        start_sec: 100.0,
+        end_sec: 200.0,
+        duration_sec: 80.0, // 100s span minus 20s interior SpliceCut = 80s (Optimal!)
+        midpoint_sec: 150.0,
+        fitness: keryx::domain::ShortDurationFitness::Optimal,
+        spoken_text: "Bij geen van beide!".to_string(),
+        srt_rows: vec![(
+            "00:00:00,000".to_string(),
+            "00:00:04,000".to_string(),
+            "Bij geen van beide!".to_string(),
+        )],
+    };
+    shell.step_shorts.apply_short_candidate(&spliced_cand);
     shell
         .step_shorts
-        .set_preview_frame_path(Some("valid_preview.png".to_string()));
+        .set_preview_frame_path(Some(real_preview_path));
+    assert!(
+        shell.step_shorts.can_approve_gate3(),
+        "HIGH-5: Short with 100s span (100..200s) and 20s interior SpliceCut (80s net duration) must be Optimal and approvable at Controle 3"
+    );
     let mut step4_out = ctx.run_ui(RawInput::default(), |ui| {
         shell.show(ui);
         let _ = shell.step_shorts.copy_whatsapp_share_text_to_ctx(ui.ctx());

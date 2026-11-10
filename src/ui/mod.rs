@@ -148,9 +148,7 @@ impl StepIngestCut {
                 }
                 if let Some(cat) = self.catalog.iter_mut().find(|e| e.video_id == video_id) {
                     cat.duration_sec = probe.duration_seconds;
-                    if cat.out_point_sec <= cat.in_point_sec {
-                        cat.out_point_sec = probe.duration_seconds;
-                    }
+                    cat.out_point_sec = self.out_point_sec as f64;
                 }
                 self.waveform_samples = waveform;
                 self.set_playhead_frame(frame_path, frame_rgba, ctx);
@@ -247,9 +245,8 @@ impl StepIngestCut {
         let matches = self.filtered_transcript_matches();
         if let Some(row_idx) = matches.iter().position(|m| m.segment_index == segment_idx) {
             let tokens = StudioThemeTokens::default();
-            let row_top = (row_idx as f32) * tokens.table_row_height;
-            let viewport_h =
-                (tokens.transcript_scroll_max_height - tokens.table_header_height).max(1.0);
+            let row_top = tokens.table_header_height + (row_idx as f32) * tokens.table_row_height;
+            let viewport_h = tokens.transcript_scroll_max_height.max(1.0);
             if row_top < self.transcript_scroll_offset.y
                 || row_top + tokens.table_row_height > self.transcript_scroll_offset.y + viewport_h
             {

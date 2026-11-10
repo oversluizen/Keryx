@@ -21,12 +21,19 @@ pub fn render_video_library_section(
     theme: &MacTheme,
     tokens: &StudioThemeTokens,
 ) {
+    let filtered = step.filtered_catalog();
+    let prev_sel = step.selected_video_row.iter().next().copied();
+
     ui.label(
-        egui::RichText::new("Video-Overzicht & Selectiefilters (Kies Opname om te Bewerken):")
-            .strong()
-            .color(theme.label()),
+        egui::RichText::new(format!(
+            "Video-Overzicht & Selectiefilters  —  Actieve Video: {} ({} van {} opnames):",
+            step.active_video_id,
+            filtered.len(),
+            step.catalog.len()
+        ))
+        .strong()
+        .color(theme.label()),
     );
-    ui.add_space(tokens.row_spacing);
 
     ui.horizontal(|bar_ui| {
         MacSearchField::new(&mut step.library_filter.search_query)
@@ -48,11 +55,6 @@ pub fn render_video_library_section(
             });
         step.library_filter.status_filter = VideoFilterStatus::from_index(status_idx);
     });
-
-    ui.add_space(tokens.row_spacing);
-
-    let filtered = step.filtered_catalog();
-    let prev_sel = step.selected_video_row.iter().next().copied();
 
     let cols = [
         MacTableColumn::new("Datum", tokens.inspector_initial_width * 0.5),
@@ -105,20 +107,6 @@ pub fn render_video_library_section(
             }
         }
     }
-
-    ui.add_space(tokens.row_spacing);
-
-    let active_summary = format!(
-        "Actieve Video: {}  |  Weergegeven: {} van {} opnames",
-        step.active_video_id,
-        filtered.len(),
-        step.catalog.len()
-    );
-    MacCard::new()
-        .theme(theme)
-        .show_content(ui, |card_ui, _style| {
-            card_ui.label(egui::RichText::new(active_summary).color(theme.secondary_label()));
-        });
 }
 
 /// Renders the pastoral censorship & privacy redaction table and input controls for [`StepIngestCut`].
@@ -209,23 +197,21 @@ pub fn render_timeline_scrubber_section(
     theme: &MacTheme,
     tokens: &StudioThemeTokens,
 ) {
-    ui.label(
-        egui::RichText::new("Bronbestanden & Tijdlijn (Video <-> Audio <-> Tekst):")
-            .strong()
-            .color(theme.label()),
-    );
-    ui.add_space(tokens.row_spacing);
-
-    let script_comp = [MacPathComponent::file(&step.script_path)];
-    MacPathControl::new("script_path_ctrl", &script_comp)
-        .theme(theme)
-        .show(ui);
-    let video_comp = [MacPathComponent::file(&step.video_path)];
-    MacPathControl::new("video_path_ctrl", &video_comp)
-        .theme(theme)
-        .show(ui);
-
-    ui.add_space(tokens.row_spacing);
+    ui.horizontal(|path_ui| {
+        path_ui.label(
+            egui::RichText::new("Bronbestanden & Tijdlijn:")
+                .strong()
+                .color(theme.label()),
+        );
+        let script_comp = [MacPathComponent::file(&step.script_path)];
+        MacPathControl::new("script_path_ctrl", &script_comp)
+            .theme(theme)
+            .show(path_ui);
+        let video_comp = [MacPathComponent::file(&step.video_path)];
+        MacPathControl::new("video_path_ctrl", &video_comp)
+            .theme(theme)
+            .show(path_ui);
+    });
 
     let mut in_sec = step.in_point_sec as f64;
     let mut out_sec = step.out_point_sec as f64;
@@ -275,14 +261,22 @@ pub fn render_timeline_scrubber_section(
     }
 
     ui.add_space(tokens.row_spacing);
+    let summary_text = format!(
+        "In: {:.1}s  |  Uit: {:.1}s  |  Playhead: {:.1}s  |  Geknipte Duur: {:.1}s  |  Censuur-blokken: {}",
+        step.in_point_sec,
+        step.out_point_sec,
+        step.playhead_sec,
+        step.out_point_sec - step.in_point_sec,
+        step.redactions.len()
+    );
     ui.horizontal(|prev_ui| {
         let tex_id = step.playhead_texture.as_ref().map(|t| t.id());
         let uv_rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         MacThumbnailCell::new()
             .theme(theme)
             .size(egui::Vec2::new(
-                tokens.short_preview_height,
-                tokens.short_preview_width,
+                tokens.short_preview_height * 0.5,
+                tokens.short_preview_width * 0.5,
             ))
             .custom_draw(move |painter, inner_rect| {
                 if let Some(id) = tex_id {
@@ -299,21 +293,11 @@ pub fn render_timeline_scrubber_section(
             if info_ui.add(inspect_btn).clicked() {
                 step.spawn_media_inspection();
             }
+            MacCard::new()
+                .theme(theme)
+                .show_content(info_ui, |card_ui, _style| {
+                    card_ui.label(egui::RichText::new(&summary_text).color(theme.label()));
+                });
         });
     });
-
-    ui.add_space(tokens.row_spacing);
-    let summary_text = format!(
-        "In: {:.1}s  |  Uit: {:.1}s  |  Playhead: {:.1}s  |  Geknipte Duur: {:.1}s  |  Censuur-blokken: {}",
-        step.in_point_sec,
-        step.out_point_sec,
-        step.playhead_sec,
-        step.out_point_sec - step.in_point_sec,
-        step.redactions.len()
-    );
-    MacCard::new()
-        .theme(theme)
-        .show_content(ui, |card_ui, _style| {
-            card_ui.label(egui::RichText::new(summary_text).color(theme.label()));
-        });
 }

@@ -39,10 +39,10 @@ impl MediaPreviewWorker {
                 audio_dir.join(format!("{alt_id}_enhanced_16k.wav")),
             ] {
                 if cand.exists() {
-                    if let Ok(wav_probe) =
-                        MediaInspector::probe_media_file(Path::new("ffprobe"), &cand)
+                    if let Ok(wav_dur) =
+                        MediaInspector::probe_duration_seconds(Path::new("ffprobe"), &cand)
                     {
-                        if (wav_probe.duration_seconds - video_duration_sec).abs()
+                        if (wav_dur - video_duration_sec).abs()
                             <= TimeScales::waveform_duration_tolerance_sec()
                         {
                             return cand;

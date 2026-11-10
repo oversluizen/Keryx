@@ -1570,4 +1570,61 @@ fn test_tc_krx_033_redacted_shorts_word_srt_contiguous_and_30_45_90_thresholds()
     for (_, _, srt_line) in &muted_short.srt_rows {
         assert!(!srt_line.contains("Jan") && !srt_line.contains("Jansen"));
     }
+
+    // Leading/trailing MuteAudio redactions must tighten Short [start_sec, end_sec] and rebase .srt to 00:00:00,000
+    let leading_mute = vec![RedactionSegment::new(
+        100.0,
+        125.0,
+        RedactionMode::MuteAudio,
+        "Eerste segment gedempt",
+    )];
+    let leading_muted_short = TextVideoLinker::extract_short_from_text_selection_with_redactions(
+        &transcript,
+        &full_sel,
+        &leading_mute,
+        None,
+        constraints,
+        28,
+    )
+    .expect("Short extraction with leading MuteAudio must succeed");
+    assert_relative_eq!(leading_muted_short.start_sec, 125.0);
+    assert_relative_eq!(leading_muted_short.end_sec, 165.0);
+    assert_relative_eq!(leading_muted_short.duration_sec, 40.0);
+    assert_eq!(leading_muted_short.srt_rows[0].0, "00:00:00,000");
+
+    // 6. Unaligned numeric WhisperX word (fallback seg.start..seg.end) must interpolate monotonically in .srt
+    let whisperx_num_json = r#"{
+        "video_id": "Fbo_djI4Knk",
+        "segments": [
+            {
+                "start": 10.0,
+                "end": 25.0,
+                "text": "Wij lezen Jozua 6 vers zeventien vandaag.",
+                "words": [
+                    {"word": "Wij", "start": 10.0, "end": 11.0},
+                    {"word": "lezen", "start": 11.0, "end": 12.5},
+                    {"word": "Jozua", "start": 12.5, "end": 14.0},
+                    {"word": "6"},
+                    {"word": "vers", "start": 15.0, "end": 17.0},
+                    {"word": "zeventien", "start": 17.0, "end": 21.0},
+                    {"word": "vandaag.", "start": 21.0, "end": 25.0}
+                ]
+            }
+        ]
+    }"#;
+    let parsed_wx =
+        keryx::services::WhisperTranscriptService::parse_transcript_json(whisperx_num_json)
+            .unwrap();
+    let sel_wx = TextVideoLinker::resolve_selection(&parsed_wx, &BTreeSet::from([0usize]), 18)
+        .expect("WhisperX segment with unaligned numeric word must resolve");
+    assert!(sel_wx.srt_rows.len() >= 2);
+    assert_ne!(
+        sel_wx.srt_rows[0].1, "00:00:15,000",
+        "First wrapped .srt line ending at unaligned numeric word '6' must not jump to full segment end (15.0s)"
+    );
+    assert!(
+        sel_wx.srt_rows[1].0 >= sel_wx.srt_rows[0].1,
+        "Subsequent .srt line must start at or after previous line end: {:?}",
+        sel_wx.srt_rows
+    );
 }

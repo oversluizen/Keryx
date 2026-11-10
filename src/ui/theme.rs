@@ -203,8 +203,8 @@ impl Default for StudioThemeTokens {
             third_sermon_in_sec: 60.0,
             third_sermon_out_sec: 2340.0,
             third_sermon_zone_split_sec: 240.0,
-            library_scroll_max_height: 180.0,
-            transcript_scroll_max_height: 260.0,
+            library_scroll_max_height: 84.0,
+            transcript_scroll_max_height: 110.0,
             sample_waveform: generate_sample_sermon_waveform(),
         }
     }

@@ -30,22 +30,14 @@ impl TextVideoLinker {
         if transcript.segments.is_empty() || !playhead_sec.is_finite() {
             return None;
         }
-        transcript
-            .segments
-            .iter()
+        let segs = &transcript.segments;
+        segs.iter()
             .rposition(|s| playhead_sec >= s.start && playhead_sec < s.end)
             .or_else(|| {
-                transcript
-                    .segments
-                    .iter()
+                segs.iter()
                     .rposition(|s| playhead_sec >= s.start && playhead_sec <= s.end)
             })
-            .or_else(|| {
-                transcript
-                    .segments
-                    .iter()
-                    .rposition(|s| s.start <= playhead_sec)
-            })
+            .or_else(|| segs.iter().rposition(|s| s.start <= playhead_sec))
             .or(Some(0))
     }
 
@@ -169,28 +161,57 @@ impl TextVideoLinker {
                     raw_start,
                 )
             } else {
-                let plan = RedactionPlan::new(raw_start, raw_end, clamped_reds)?;
+                let outer_plan = RedactionPlan::new(raw_start, raw_end, clamped_reds.clone())?;
                 let sub_tx = WhisperTranscript {
                     language: transcript.language.clone(),
                     segments: span.to_vec(),
                 };
-                if plan.redact_transcript(&sub_tx).segments.is_empty() {
+                let redacted_tx = outer_plan.redact_transcript(&sub_tx);
+                if redacted_tx.segments.is_empty() {
                     return Err(KeryxError::Validation(
                         "Het geselecteerde fragment bevat na censuur geen gesproken tekst meer"
                             .to_string(),
                     ));
                 }
-                let rebased = plan.redact_and_rebase_transcript(&sub_tx);
-                let kept = plan.kept_intervals();
-                let s_sec = kept.first().map(|(s, _)| *s).unwrap_or(raw_start);
-                let e_sec = kept.last().map(|(_, e)| *e).unwrap_or(raw_end);
-                (
-                    s_sec,
-                    e_sec,
-                    plan.effective_duration_sec(),
-                    rebased.segments,
-                    0.0,
-                )
+                let s_sec = redacted_tx.segments.first().unwrap().start.max(raw_start);
+                let e_sec = redacted_tx
+                    .segments
+                    .last()
+                    .unwrap()
+                    .end
+                    .min(raw_end)
+                    .max(s_sec);
+                let inner_reds: Vec<RedactionSegment> = clamped_reds
+                    .into_iter()
+                    .filter(|r| r.end_sec > s_sec && r.start_sec < e_sec)
+                    .map(|r| {
+                        RedactionSegment::new(
+                            r.start_sec.max(s_sec),
+                            r.end_sec.min(e_sec),
+                            r.mode,
+                            r.reason,
+                        )
+                    })
+                    .collect();
+                if inner_reds.is_empty() {
+                    (
+                        s_sec,
+                        e_sec,
+                        (e_sec - s_sec).max(0.0),
+                        redacted_tx.segments,
+                        s_sec,
+                    )
+                } else {
+                    let inner_plan = RedactionPlan::new(s_sec, e_sec, inner_reds)?;
+                    let rebased = inner_plan.redact_and_rebase_transcript(&redacted_tx);
+                    (
+                        s_sec,
+                        e_sec,
+                        inner_plan.effective_duration_sec(),
+                        rebased.segments,
+                        0.0,
+                    )
+                }
             };
 
         let combined_text = effective_segments

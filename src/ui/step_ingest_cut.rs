@@ -368,11 +368,11 @@ impl StepIngestCut {
             ui.ctx().request_repaint();
         }
         render_video_library_section(self, ui, theme, tokens);
-        ui.add_space(tokens.panel_padding);
+        ui.add_space(tokens.row_spacing);
         render_timeline_scrubber_section(self, ui, theme, tokens);
-        ui.add_space(tokens.panel_padding);
+        ui.add_space(tokens.row_spacing);
         render_transcript_selector_section(self, ui, theme, tokens);
-        ui.add_space(tokens.panel_padding);
+        ui.add_space(tokens.row_spacing);
         render_redaction_section(self, ui, theme, tokens);
     }
 }

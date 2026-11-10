@@ -35,6 +35,8 @@ pub struct StepShortsStudio {
     pub short_start_sec: f32,
     /// End timestamp in seconds of the active short in the source sermon video.
     pub short_end_sec: f32,
+    /// Net effective duration in seconds of the active short (accounting for any interior `SpliceCut` redactions).
+    pub short_duration_sec: f32,
     /// Duration fitness badge label (e.g. `Optimaal (45-90s)`).
     pub duration_fitness_label: String,
     /// Filesystem path to the rendered 9:16 static preview frame, if generated.
@@ -101,6 +103,7 @@ impl StepShortsStudio {
             source_video_path: "D:\\Video\\YTXGTFGjgu0_raw.mp4".to_string(),
             short_start_sec: tokens.default_short_start_sec,
             short_end_sec: tokens.default_short_end_sec,
+            short_duration_sec: dur as f32,
             duration_fitness_label: fitness_label,
             preview_frame_path: None,
             preview_frame_rgba: None,
@@ -199,11 +202,11 @@ impl StepShortsStudio {
         self.schedule_mode_idx = mode_idx;
     }
 
-    /// Updates the horizontal camera crop focus percentage and resets `gate3_approved`.
+    /// Updates the horizontal camera crop focus percentage, invalidating any stale preview and resetting `gate3_approved`.
     pub fn set_camera_crop_x_pct(&mut self, pct: f32) {
         if (self.camera_crop_x_pct - pct).abs() > f32::EPSILON {
             self.camera_crop_x_pct = pct;
-            self.gate3_approved = false;
+            self.clear_preview_and_gate3();
             self.sync_active_slot_from_fields();
         }
     }
@@ -284,7 +287,7 @@ impl StepShortsStudio {
             "Gekoppeld Preekfragment: {:.1}s – {:.1}s  |  Duur: {:.1}s  |  Status: {}",
             self.short_start_sec,
             self.short_end_sec,
-            (self.short_end_sec - self.short_start_sec).max(0.0),
+            self.short_duration_sec.max(0.0),
             self.duration_fitness_label
         );
         ui.label(egui::RichText::new(clip_info).color(theme.secondary_label()));

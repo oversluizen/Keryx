@@ -85,7 +85,7 @@ impl RedactionPlan {
             || out_point_sec <= in_point_sec
         {
             return Err(KeryxError::Validation(format!(
-                "Invalid outer trim bounds: [{in_point_sec}, {out_point_sec}]"
+                "Ongeldige preekgrenzen: [{in_point_sec}, {out_point_sec}]"
             )));
         }
 
@@ -94,7 +94,7 @@ impl RedactionPlan {
             .any(|s| !s.start_sec.is_finite() || !s.end_sec.is_finite())
         {
             return Err(KeryxError::Validation(
-                "Redaction segment timestamps must be finite numbers".to_string(),
+                "Censuurtijden moeten eindige getallen zijn".to_string(),
             ));
         }
 
@@ -108,19 +108,19 @@ impl RedactionPlan {
         for (idx, seg) in segments.iter().enumerate() {
             if seg.end_sec <= seg.start_sec {
                 return Err(KeryxError::Validation(format!(
-                    "Redaction segment #{idx} has end_sec ({}) <= start_sec ({})",
+                    "Censuursegment #{idx} heeft een eindtijd ({}) die niet groter is dan de starttijd ({})",
                     seg.end_sec, seg.start_sec
                 )));
             }
             if seg.start_sec < in_point_sec || seg.end_sec > out_point_sec {
                 return Err(KeryxError::Validation(format!(
-                    "Redaction segment [{}, {}] falls outside sermon bounds [{in_point_sec}, {out_point_sec}]",
+                    "Censuursegment [{}, {}] valt buiten de preekgrenzen [{in_point_sec}, {out_point_sec}]",
                     seg.start_sec, seg.end_sec
                 )));
             }
             if idx > 0 && seg.start_sec < prev_end {
                 return Err(KeryxError::Validation(format!(
-                    "Redaction segment [{}, {}] overlaps previous segment ending at {prev_end}",
+                    "Censuursegment [{}, {}] overlapt met het vorige segment dat eindigt op {prev_end}",
                     seg.start_sec, seg.end_sec
                 )));
             }
@@ -135,7 +135,7 @@ impl RedactionPlan {
 
         if plan.kept_intervals().is_empty() {
             return Err(KeryxError::Validation(
-                "Redaction plan cuts out the entire sermon duration, leaving 0 kept intervals"
+                "Het censuurplan knipt de volledige preekduur weg (0 behouden intervallen)"
                     .to_string(),
             ));
         }

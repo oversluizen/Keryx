@@ -241,6 +241,7 @@ pub fn load_or_seed_workflow_steps(
     if let Ok(live_catalog) = CatalogLoader::discover_live_catalog(paths) {
         if !live_catalog.is_empty() {
             step1.catalog = live_catalog;
+            step1.active_video_id.clear();
             let initial_id = step1
                 .catalog
                 .iter()
