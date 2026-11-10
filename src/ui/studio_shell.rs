@@ -311,6 +311,9 @@ impl StudioShell {
         for msg in self.youtube.pending_toasts.drain(..) {
             self.toast_manager.error(&msg);
         }
+        if let Some(fresh) = self.youtube.jobs.refreshed_catalog.take() {
+            self.step_ingest.merge_refreshed_catalog(fresh);
+        }
         if let Some(candidate) = self.step_ingest.pending_short_from_text.take() {
             self.step_shorts.source_video_path = self.step_ingest.video_path.clone();
             self.step_shorts.apply_short_candidate(&candidate);

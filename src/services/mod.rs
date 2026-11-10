@@ -16,6 +16,7 @@ pub mod whisper_runner;
 pub mod youtube_api;
 pub mod youtube_client;
 pub mod youtube_connection;
+pub mod youtube_listing;
 
 pub use credential_store::{CredentialStore, MemoryCredentialStore, WindowsCredentialStore};
 pub use ffmpeg_runner::{FfmpegServiceTrait, LoudnessSample, ProcessFfmpegRunner};
@@ -47,6 +48,7 @@ pub use youtube_client::{
     OAuthTokenRecord, YouTubeClient, YouTubePayloadBuilder, YouTubeServiceTrait,
 };
 pub use youtube_connection::{connect_youtube, YouTubeConnectRequest, YouTubeSession};
+pub use youtube_listing::{parse_remote_video, RemoteVideo, UploadsListing};
 
 /// Suppresses the console window of a spawned child process on Windows (`CREATE_NO_WINDOW`).
 pub fn hide_console_window(cmd: &mut std::process::Command) {

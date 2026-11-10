@@ -11,6 +11,7 @@ pub mod step_audio_zones;
 pub mod step_ingest_cut;
 pub mod step_shorts_studio;
 pub mod step_text_metadata;
+pub mod studio_app;
 pub mod studio_seeder;
 pub mod studio_shell;
 pub mod studio_shell_state;
@@ -18,6 +19,7 @@ pub mod theme;
 pub mod transcript_selector_panel;
 pub mod video_library_panel;
 pub mod youtube_hub;
+pub mod youtube_jobs;
 pub mod youtube_panel;
 
 pub use inspector_panel::{render_inspector_panel, InspectorParams};
@@ -28,6 +30,7 @@ pub use step_audio_zones::StepAudioZones;
 pub use step_ingest_cut::StepIngestCut;
 pub use step_shorts_studio::StepShortsStudio;
 pub use step_text_metadata::StepTextMetadata;
+pub use studio_app::StudioApp;
 pub use studio_seeder::{
     load_or_seed_workflow_steps, seed_default_transcript, seed_video_catalog, seed_workflow_steps,
 };
@@ -37,14 +40,9 @@ pub use transcript_selector_panel::render_transcript_selector_section;
 pub use video_library_panel::render_video_library_section;
 pub use youtube_hub::{HubEvent, YouTubeHub};
 
-use crate::config::{KeryxConfig, PathsConfig};
 use crate::domain::RedactionMode;
 use crate::error::KeryxError;
 use crate::services::MediaProbeMetadata;
-use egui_macview::{
-    theme::{MacAppearance, WindowControlsStyle},
-    MacTheme,
-};
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -315,43 +313,5 @@ impl StepIngestCut {
         self.add_redaction(start, end, mode, reason)
             .inspect(|_| self.last_action_error_nl = None)
             .inspect_err(|e| self.record_error_nl(e.to_string()))
-    }
-}
-
-/// Top-level eframe application wrapper running the Keryx Studio desktop experience.
-pub struct StudioApp {
-    /// Inner studio shell containing all tabs, components and layout states.
-    pub shell: StudioShell,
-}
-
-impl StudioApp {
-    /// Constructs a new `StudioApp` during eframe window initialization, loading real catalog & media paths.
-    pub fn new(appearance: MacAppearance) -> Self {
-        let theme =
-            MacTheme::new(appearance).with_window_controls_style(WindowControlsStyle::NativeHost);
-        let tokens = StudioThemeTokens::default();
-        let paths = KeryxConfig::load_from_path(Path::new("config/keryx_config.json"))
-            .map(|c| c.paths)
-            .unwrap_or_else(|_| PathsConfig::default());
-        let shell = StudioShell::new_with_paths(theme, tokens, &paths);
-        Self { shell }
-    }
-
-    /// Starts the live service probes and the silent YouTube connect (desktop entrypoint only).
-    ///
-    /// Never called from tests: it reads the real keyring and contacts Google.
-    pub fn start_background_services(&mut self) {
-        match KeryxConfig::load_from_path(Path::new("config/keryx_config.json")) {
-            Ok(config) => self.shell.youtube.start(config),
-            Err(e) => {
-                self.shell.youtube.status_nl = format!("Configuratie niet geladen: {e}");
-            }
-        }
-    }
-}
-
-impl eframe::App for StudioApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.shell.show(ui);
     }
 }

@@ -11,6 +11,7 @@ use crate::services::{
     ServiceStatusReport, UreqTransport, WindowsCredentialStore, YouTubeConnectRequest,
     YouTubeSession,
 };
+use crate::ui::youtube_jobs::{JobEvent, JobState};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
@@ -30,6 +31,8 @@ pub enum HubEvent {
         /// Dutch, secret-free message.
         message: String,
     },
+    /// Background DB refresh / download / publish job update.
+    Job(JobEvent),
 }
 
 /// UI-side state of the YouTube connection and service probes.
@@ -48,6 +51,8 @@ pub struct YouTubeHub {
     pub status_nl: String,
     /// Toasts queued for the shell (errors and confirmations).
     pub pending_toasts: Vec<String>,
+    /// Background DB refresh, download and publish jobs.
+    pub jobs: JobState,
     tx: mpsc::Sender<HubEvent>,
     rx: mpsc::Receiver<HubEvent>,
 }
@@ -70,6 +75,7 @@ impl YouTubeHub {
             login_required: false,
             status_nl: "YouTube: nog niet verbonden".to_string(),
             pending_toasts: Vec::new(),
+            jobs: JobState::default(),
             tx,
             rx,
         }
@@ -82,10 +88,11 @@ impl YouTubeHub {
 
     /// `true` while any background job is running (UI keeps repainting to poll).
     pub fn is_busy(&self) -> bool {
-        self.config.is_some()
-            && (self.connecting
-                || matches!(self.report.ffmpeg, ServiceState::Checking)
-                || matches!(self.report.ollama, ServiceState::Checking))
+        self.jobs.is_busy()
+            || self.config.is_some()
+                && (self.connecting
+                    || matches!(self.report.ffmpeg, ServiceState::Checking)
+                    || matches!(self.report.ollama, ServiceState::Checking))
     }
 
     /// Starts the service probes and a silent (no browser) YouTube connect.
@@ -162,6 +169,7 @@ impl YouTubeHub {
                 self.pending_toasts.push(message.clone());
                 self.status_nl = message;
             }
+            HubEvent::Job(job) => self.apply_job_event(job),
         }
     }
 
