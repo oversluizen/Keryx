@@ -6,7 +6,7 @@
   "website_url": "https://www.ebghetbaken.nl",
   "youtube_channel_id": "UCZVxjzcHowyzMP3sWpzGxBw",
   "youtube_category_id": "29",
-  "default_privacy_status": "public",
+  "default_privacy_status": "private",
   "locked_footer_template": "⛪ Over EBG Het Baken Eindhoven:\nWij zijn een eigentijdse, gastvrije evangelische baptistengemeente in Eindhoven. Iedereen is van harte welkom bij onze zondagse diensten!\n• Website: https://www.ebghetbaken.nl\n• Locatie: Eindhoven\n• Spreker: {speaker_name}\n• Opnamedatum: {service_date}",
   "source_video_geometry": {
     "source_width": 1920,

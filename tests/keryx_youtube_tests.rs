@@ -15,7 +15,11 @@ use keryx::services::{
     RemoteVideo, ServiceState, ServiceStatusReport, StoredGoogleCredential, WindowsCredentialStore,
     YouTubeConnectRequest, YtDlpDownloader,
 };
+use keryx::services::{
+    HttpBody, UploadMetadata, YouTubeClient, YouTubeServiceTrait, YouTubeSession,
+};
 use keryx::storage::ProductionDbWriter;
+use keryx::ui::youtube_publish::{PublishAction, PublishRequest};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -1092,4 +1096,274 @@ fn test_tc_krx_036_hub_download_runs_off_thread_and_records_empty_raw_path_only(
         tmp.path().join("backups").exists(),
         "backup before the DB write"
     );
+}
+
+// ============================================================================
+// TC-KRX-037: Real resumable videos.insert / videos.update, private by default, Gate 2 only
+// ============================================================================
+
+fn connected_session(responses: Vec<HttpResponse>) -> (Arc<FakeTransport>, YouTubeSession) {
+    let store = MemoryCredentialStore::new(Some(fake_credential_json(
+        &(Utc::now() + ChronoDuration::hours(1)).to_rfc3339(),
+        &all_scopes(),
+    )));
+    let mut all = vec![channel_response()];
+    all.extend(responses);
+    let transport = FakeTransport::with_responses(all);
+    let oauth = oauth_config();
+    let api_cfg = YouTubeApiConfig::default();
+    let request = YouTubeConnectRequest {
+        oauth: &oauth,
+        api: &api_cfg,
+        allow_browser_login: false,
+    };
+    let no_browser = |_: &str| -> Result<(), KeryxError> { panic!("no browser") };
+    let session = connect_youtube(&store, transport.clone(), &request, &no_browser).unwrap();
+    (transport, session)
+}
+
+fn upload_meta(privacy: &str) -> UploadMetadata {
+    UploadMetadata {
+        title: "Preek Zondag 8 November 2026".to_string(),
+        description: "Beschrijving\n\nFooter".to_string(),
+        tags: vec!["preek".to_string()],
+        category_id: "29".to_string(),
+        privacy_status: privacy.to_string(),
+    }
+}
+
+fn with_headers(mut resp: HttpResponse, headers: &[(&str, &str)]) -> HttpResponse {
+    for (k, v) in headers {
+        resp.headers.push((k.to_string(), v.to_string()));
+    }
+    resp
+}
+
+#[test]
+fn test_tc_krx_037_privacy_defaults_to_private_and_public_needs_explicit_config() {
+    let cfg = YouTubeApiConfig::default();
+    assert_eq!(cfg.upload_privacy_status, "private");
+    assert_eq!(cfg.resolve_upload_privacy("PRIVATE").unwrap(), "private");
+    assert!(cfg.resolve_upload_privacy("public").is_err());
+    assert!(cfg.resolve_upload_privacy("unlisted").is_err());
+    assert!(cfg.resolve_upload_privacy("bogus").is_err());
+    let explicit = YouTubeApiConfig {
+        upload_privacy_status: "public".to_string(),
+        ..YouTubeApiConfig::default()
+    };
+    assert_eq!(explicit.resolve_upload_privacy("public").unwrap(), "public");
+    assert!(explicit.resolve_upload_privacy("unlisted").is_err());
+
+    let shipped = keryx::config::KeryxConfig::load_from_path(std::path::Path::new(
+        "config/keryx_config.json",
+    ))
+    .unwrap();
+    assert_eq!(shipped.youtube_api.upload_privacy_status, "private");
+    let profile = keryx::config::ChurchProfile::load_from_path(std::path::Path::new(
+        "config/church_profile.json",
+    ))
+    .unwrap();
+    assert_eq!(profile.default_privacy_status, "private");
+}
+
+#[test]
+fn test_tc_krx_037_resumable_upload_happy_path_is_private() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("ABC_sermon.mp4");
+    std::fs::write(&file, b"0123456789").unwrap();
+    let (transport, session) = connected_session(vec![
+        with_headers(
+            json_response(200, serde_json::json!({})),
+            &[("location", "https://upload.example/session-1")],
+        ),
+        json_response(200, serde_json::json!({"id": "NEWUPLOAD01"})),
+    ]);
+    let id = session
+        .api
+        .upload_video_resumable(&file, &upload_meta("private"))
+        .unwrap();
+    assert_eq!(id, "NEWUPLOAD01");
+    let reqs = transport.requests();
+    let init = &reqs[1];
+    assert_eq!(init.method, HttpMethod::Post);
+    assert!(init
+        .url
+        .contains("/upload/youtube/v3/videos?uploadType=resumable"));
+    assert!(init.url.contains("part=snippet,status"));
+    assert_eq!(init.header("X-Upload-Content-Length"), Some("10"));
+    match &init.body {
+        HttpBody::Json(v) => {
+            assert_eq!(v["status"]["privacyStatus"], "private");
+            assert_eq!(v["snippet"]["categoryId"], "29");
+        }
+        other => panic!("expected JSON init body, got {other:?}"),
+    }
+    let put = &reqs[2];
+    assert_eq!(put.method, HttpMethod::Put);
+    assert_eq!(put.url, "https://upload.example/session-1");
+    assert_eq!(put.header("Content-Range"), Some("bytes 0-9/10"));
+    assert!(matches!(
+        put.body,
+        HttpBody::FileRange {
+            offset: 0,
+            length: 10,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn test_tc_krx_037_interrupted_upload_resumes_from_server_offset() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("ABC_sermon.mp4");
+    std::fs::write(&file, b"0123456789").unwrap();
+    let (transport, session) = connected_session(vec![
+        with_headers(
+            json_response(200, serde_json::json!({})),
+            &[("location", "https://upload.example/session-2")],
+        ),
+        json_response(503, serde_json::json!({"error": {"message": "backend"}})),
+        with_headers(
+            json_response(308, serde_json::json!({})),
+            &[("range", "bytes=0-4")],
+        ),
+        json_response(201, serde_json::json!({"id": "RESUMED0001"})),
+    ]);
+    let id = session
+        .api
+        .upload_video_resumable(&file, &upload_meta("private"))
+        .unwrap();
+    assert_eq!(id, "RESUMED0001");
+    let reqs = transport.requests();
+    assert_eq!(reqs[3].header("Content-Range"), Some("bytes */10"));
+    assert_eq!(reqs[4].header("Content-Range"), Some("bytes 5-9/10"));
+    assert!(matches!(
+        reqs[4].body,
+        HttpBody::FileRange {
+            offset: 5,
+            length: 5,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn test_tc_krx_037_public_upload_is_refused_before_any_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("ABC_sermon.mp4");
+    std::fs::write(&file, b"0123456789").unwrap();
+    let (transport, session) = connected_session(vec![]);
+    let session = Arc::new(session);
+    let err = session
+        .api
+        .upload_video_resumable(&file, &upload_meta("public"))
+        .unwrap_err();
+    assert!(err.to_string().contains("geweigerd"), "got {err}");
+    assert_eq!(transport.requests().len(), 1, "only the channel check ran");
+
+    let client = YouTubeClient::with_session(oauth_config(), session.clone(), "29").unwrap();
+    assert!(client.insert_video(&file, "t", "d", &[], "public").is_err());
+    assert!(client.update_video_description("  ", "d").is_err());
+    assert_eq!(transport.requests().len(), 1);
+
+    let src = std::fs::read_to_string("src/services/youtube_client.rs").unwrap();
+    assert!(
+        !src.contains("mock_video_id"),
+        "the fake upload id must be gone"
+    );
+}
+
+#[test]
+fn test_tc_krx_037_update_description_preserves_snippet_fields() {
+    let (transport, session) = connected_session(vec![
+        json_response(
+            200,
+            serde_json::json!({"items": [{"id": "VID", "snippet": {
+                "title": "Titel", "categoryId": "29", "tags": ["a", "b"], "description": "oud",
+                "defaultLanguage": "nl", "publishedAt": "2026-11-01T11:30:47Z", "channelId": "UC", "thumbnails": {}
+            }}]}),
+        ),
+        json_response(200, serde_json::json!({"id": "VID"})),
+    ]);
+    session
+        .api
+        .update_video_description("VID", "nieuwe beschrijving")
+        .unwrap();
+    let reqs = transport.requests();
+    assert!(reqs[1].url.contains("/videos?") && reqs[1].url.contains("id=VID"));
+    let put = &reqs[2];
+    assert_eq!(put.method, HttpMethod::Put);
+    assert!(put.url.contains("/videos?part=snippet"));
+    match &put.body {
+        HttpBody::Json(v) => {
+            assert_eq!(v["id"], "VID");
+            assert_eq!(v["snippet"]["description"], "nieuwe beschrijving");
+            assert_eq!(v["snippet"]["title"], "Titel");
+            assert_eq!(v["snippet"]["categoryId"], "29");
+            assert_eq!(v["snippet"]["tags"], serde_json::json!(["a", "b"]));
+            assert_eq!(v["snippet"]["defaultLanguage"], "nl");
+            assert!(v["snippet"].get("publishedAt").is_none());
+            assert!(v["snippet"].get("thumbnails").is_none());
+        }
+        other => panic!("expected JSON body, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_tc_krx_037_publish_actions_require_gate2_approval() {
+    let theme = egui_macview::MacTheme::new(egui_macview::theme::MacAppearance::Anthracite);
+    let mut shell = keryx::ui::StudioShell::new(theme, keryx::ui::StudioThemeTokens::default());
+    let step = &mut shell.step_text;
+    assert!(!step.gate2_approved);
+    for action in [
+        PublishAction::UpdateDescription,
+        PublishAction::UploadSermon,
+    ] {
+        let err = step.request_publish(action).unwrap_err();
+        assert!(
+            matches!(err, KeryxError::GateNotApproved { .. }),
+            "got {err:?}"
+        );
+    }
+    assert!(step.pending_publish.is_none());
+    step.approve_gate2();
+    step.request_publish(PublishAction::UploadSermon).unwrap();
+    assert_eq!(step.pending_publish, Some(PublishAction::UploadSermon));
+    assert!(!step.youtube_updated, "requesting is not the same as done");
+}
+
+#[test]
+fn test_tc_krx_037_publish_request_uses_clip_and_locked_footer() {
+    let theme = egui_macview::MacTheme::new(egui_macview::theme::MacAppearance::Anthracite);
+    let mut shell = keryx::ui::StudioShell::new(theme, keryx::ui::StudioThemeTokens::default());
+    shell.step_text.approve_gate2();
+    shell.step_ingest.video_path = "E:/SermonProcessor/Temp/Downloads/RAW.mp4".to_string();
+    let err = PublishRequest::from_studio(
+        PublishAction::UploadSermon,
+        &shell.step_ingest,
+        &shell.step_text,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("_sermon.mp4"), "got {err}");
+
+    shell.step_ingest.video_path = "E:/SermonProcessor/Temp/Clips/ABC_sermon.mp4".to_string();
+    let req = PublishRequest::from_studio(
+        PublishAction::UploadSermon,
+        &shell.step_ingest,
+        &shell.step_text,
+    )
+    .unwrap();
+    assert!(req.video_path.ends_with("ABC_sermon.mp4"));
+    assert!(req
+        .description
+        .contains(shell.step_text.locked_church_footer.trim()));
+    assert_eq!(req.source_video_id, shell.step_ingest.active_video_id);
+
+    let upd = PublishRequest::from_studio(
+        PublishAction::UpdateDescription,
+        &shell.step_ingest,
+        &shell.step_text,
+    )
+    .unwrap();
+    assert_eq!(upd.action, PublishAction::UpdateDescription);
 }

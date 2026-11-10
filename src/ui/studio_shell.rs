@@ -19,6 +19,7 @@ use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
 use crate::ui::theme::StudioThemeTokens;
 use crate::ui::youtube_hub::YouTubeHub;
+use crate::ui::youtube_publish::{PublishAction, PublishRequest};
 use egui::{Align, Layout};
 use egui_macview::{
     theme::{MacAppearance, MacTheme, WindowControlsStyle},
@@ -154,6 +155,7 @@ impl StudioShell {
             self.step_text.youtube_title =
                 format!("{} — {}", entry.title_and_scripture(), entry.speaker);
             self.step_text.gate2_approved = false;
+            self.step_text.pending_publish = None;
             self.step_shorts.reset_for_video(
                 self.step_ingest.video_path.clone(),
                 entry.short_titles.clone(),
@@ -316,6 +318,15 @@ impl StudioShell {
         }
         if let Some((video_id, path)) = self.youtube.jobs.finished_download.take() {
             self.step_ingest.apply_finished_download(&video_id, &path);
+        }
+        if let Some(action) = self.step_text.pending_publish.take() {
+            match PublishRequest::from_studio(action, &self.step_ingest, &self.step_text) {
+                Ok(req) => self.youtube.publish(req),
+                Err(e) => self.toast_manager.error(e.to_string()),
+            }
+        }
+        if self.youtube.jobs.publish_done.take() == Some(PublishAction::UpdateDescription) {
+            self.step_text.mark_youtube_updated();
         }
         if let Some(candidate) = self.step_ingest.pending_short_from_text.take() {
             self.step_shorts.source_video_path = self.step_ingest.video_path.clone();

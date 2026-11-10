@@ -17,6 +17,7 @@ pub mod youtube_api;
 pub mod youtube_client;
 pub mod youtube_connection;
 pub mod youtube_listing;
+pub mod youtube_upload;
 pub mod yt_dlp_downloader;
 
 pub use credential_store::{CredentialStore, MemoryCredentialStore, WindowsCredentialStore};
@@ -50,6 +51,7 @@ pub use youtube_client::{
 };
 pub use youtube_connection::{connect_youtube, YouTubeConnectRequest, YouTubeSession};
 pub use youtube_listing::{parse_remote_video, RemoteVideo, UploadsListing};
+pub use youtube_upload::UploadMetadata;
 pub use yt_dlp_downloader::{DownloadEvent, YtDlpDownloader, PROGRESS_MARKER};
 
 /// Suppresses the console window of a spawned child process on Windows (`CREATE_NO_WINDOW`).

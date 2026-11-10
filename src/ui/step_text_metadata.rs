@@ -6,6 +6,7 @@
 
 use crate::ui::inspector_panel::render_podcast_rss_section;
 use crate::ui::theme::StudioThemeTokens;
+use crate::ui::youtube_publish::PublishAction;
 use egui::Ui;
 use egui_macview::{
     MacButtonCell, MacCard, MacInputCell, MacSegmentedControl, MacTableColumn, MacTableView,
@@ -56,6 +57,8 @@ pub struct StepTextMetadata {
     pub gate2_approved: bool,
     /// Whether YouTube publication/update metadata has been synchronized.
     pub youtube_updated: bool,
+    /// Controle 2 approved publication waiting for the shell to start it (`TC-KRX-037`).
+    pub pending_publish: Option<PublishAction>,
 }
 
 impl StepTextMetadata {
@@ -89,6 +92,7 @@ impl StepTextMetadata {
             podcast_published: false,
             gate2_approved: false,
             youtube_updated: false,
+            pending_publish: None,
         }
     }
 
@@ -317,15 +321,20 @@ impl StepTextMetadata {
         } else {
             "Werk YouTube-beschrijving Bij"
         };
-        if ui
-            .add(
-                MacButtonCell::new(update_label)
-                    .selected(self.youtube_updated)
-                    .theme(theme),
-            )
-            .clicked()
-        {
-            self.mark_youtube_updated();
-        }
+        ui.horizontal(|row| {
+            let update = MacButtonCell::new(update_label)
+                .selected(self.youtube_updated)
+                .enabled(self.gate2_approved)
+                .theme(theme);
+            if row.add(update).clicked() {
+                let _ = self.request_publish(PublishAction::UpdateDescription);
+            }
+            let upload = MacButtonCell::new("Upload Preek naar YouTube (standaard privé)")
+                .enabled(self.gate2_approved)
+                .theme(theme);
+            if row.add(upload).clicked() {
+                let _ = self.request_publish(PublishAction::UploadSermon);
+            }
+        });
     }
 }

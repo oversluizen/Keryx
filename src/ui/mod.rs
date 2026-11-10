@@ -22,6 +22,7 @@ pub mod youtube_downloads;
 pub mod youtube_hub;
 pub mod youtube_jobs;
 pub mod youtube_panel;
+pub mod youtube_publish;
 
 pub use inspector_panel::{render_inspector_panel, InspectorParams};
 pub use media_preview_worker::MediaPreviewWorker;

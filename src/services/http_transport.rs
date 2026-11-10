@@ -32,7 +32,7 @@ impl HttpMethod {
     }
 }
 
-/// Request body variants.
+/// Request body variants (`Debug` redacts form values, which carry secrets).
 #[derive(Clone, PartialEq)]
 pub enum HttpBody {
     /// No body.
@@ -120,6 +120,24 @@ impl HttpRequest {
     }
 }
 
+impl fmt::Debug for HttpBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HttpBody::Empty => write!(f, "empty"),
+            HttpBody::Form(fields) => {
+                let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+                write!(f, "form(keys={keys:?}, values=<redacted>)")
+            }
+            HttpBody::Json(v) => write!(f, "json({v})"),
+            HttpBody::FileRange {
+                path,
+                offset,
+                length,
+            } => write!(f, "file({}, offset={offset}, len={length})", path.display()),
+        }
+    }
+}
+
 impl fmt::Debug for HttpRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let headers: Vec<String> = self
@@ -133,19 +151,7 @@ impl fmt::Debug for HttpRequest {
                 }
             })
             .collect();
-        let body = match &self.body {
-            HttpBody::Empty => "empty".to_string(),
-            HttpBody::Form(fields) => {
-                let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
-                format!("form(keys={keys:?}, values=<redacted>)")
-            }
-            HttpBody::Json(v) => format!("json({v})"),
-            HttpBody::FileRange {
-                path,
-                offset,
-                length,
-            } => format!("file({}, offset={offset}, len={length})", path.display()),
-        };
+        let body = format!("{:?}", self.body);
         write!(
             f,
             "HttpRequest {{ {} {}, headers: {headers:?}, body: {body} }}",
@@ -239,7 +245,8 @@ impl HttpTransport for UreqTransport {
             req = req.set(k, v);
         }
         let result = match &request.body {
-            HttpBody::Empty => req.call(),
+            HttpBody::Empty if request.method == HttpMethod::Get => req.call(),
+            HttpBody::Empty => req.send_bytes(&[]),
             HttpBody::Form(fields) => {
                 let pairs: Vec<(&str, &str)> = fields
                     .iter()

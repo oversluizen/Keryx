@@ -8,6 +8,7 @@ use crate::error::KeryxError;
 use crate::storage::{CatalogLoader, ProductionDbWriter, SyncReport};
 use crate::ui::youtube_downloads::DownloadJobEvent;
 use crate::ui::youtube_hub::{HubEvent, YouTubeHub};
+use crate::ui::youtube_publish::{PublishAction, PublishJobEvent};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -29,6 +30,8 @@ pub enum JobEvent {
     Failed(String),
     /// `yt-dlp` download / update job update.
     Download(DownloadJobEvent),
+    /// Publish (upload / description update) job update.
+    Publish(PublishJobEvent),
 }
 
 /// Job flags and results shared with the UI.
@@ -50,12 +53,16 @@ pub struct JobState {
     pub finished_download: Option<(String, PathBuf)>,
     /// `true` while `yt-dlp -U` runs.
     pub updating_yt_dlp: bool,
+    /// True while a publish job runs.
+    pub publishing: bool,
+    /// Finished publish action waiting for the shell (marks Step 3).
+    pub publish_done: Option<PublishAction>,
 }
 
 impl JobState {
     /// `true` while any job runs.
     pub fn is_busy(&self) -> bool {
-        self.refreshing || self.downloading.is_some() || self.updating_yt_dlp
+        self.refreshing || self.downloading.is_some() || self.updating_yt_dlp || self.publishing
     }
 }
 
@@ -164,6 +171,7 @@ impl YouTubeHub {
                 self.status_nl = msg;
             }
             JobEvent::Download(ev) => self.apply_download_event(ev),
+            JobEvent::Publish(ev) => self.apply_publish_event(ev),
         }
     }
 }
