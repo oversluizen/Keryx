@@ -79,7 +79,9 @@ impl Default for YouTubeApiConfig {
             quota_cost_update: 50,
             quota_cost_upload: 1600,
             yt_dlp_binary: "yt-dlp".to_string(),
-            yt_dlp_format: "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b".to_string(),
+            yt_dlp_format:
+                "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]/b"
+                    .to_string(),
             service_probe_timeout_ms: 800,
         }
     }

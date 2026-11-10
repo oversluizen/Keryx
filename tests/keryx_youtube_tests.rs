@@ -10,10 +10,10 @@ use keryx::config::{YouTubeApiConfig, YouTubeOAuthConfig};
 use keryx::error::KeryxError;
 use keryx::services::{
     build_authorize_url, connect_youtube, parse_redirect_request_line, parse_remote_video,
-    pkce_challenge, run_loopback_login, CredentialStore, HttpMethod, HttpRequest, HttpResponse,
-    HttpTransport, MemoryCredentialStore, OAuthClientSecrets, OAuthTokenManager, RemoteVideo,
-    ServiceState, ServiceStatusReport, StoredGoogleCredential, WindowsCredentialStore,
-    YouTubeConnectRequest,
+    pkce_challenge, run_loopback_login, CredentialStore, DownloadEvent, HttpMethod, HttpRequest,
+    HttpResponse, HttpTransport, MemoryCredentialStore, OAuthClientSecrets, OAuthTokenManager,
+    RemoteVideo, ServiceState, ServiceStatusReport, StoredGoogleCredential, WindowsCredentialStore,
+    YouTubeConnectRequest, YtDlpDownloader,
 };
 use keryx::storage::ProductionDbWriter;
 use std::collections::VecDeque;
@@ -888,4 +888,208 @@ fn test_tc_krx_035_catalog_merge_keeps_session_edits() {
     assert_eq!(step.catalog[1].video_id, edited_id);
     assert_eq!(step.catalog[1].in_point_sec, 123.0, "session edit kept");
     assert_eq!(step.catalog[1].title, "Titel vanaf YouTube");
+}
+
+// ============================================================================
+// TC-KRX-036: yt-dlp download with progress, off the UI thread
+// ============================================================================
+
+#[test]
+fn test_tc_krx_036_yt_dlp_args_are_typed_and_never_overwrite() {
+    let dl = YtDlpDownloader::new("yt-dlp", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b");
+    let out = std::path::Path::new("E:/SermonProcessor/Temp/Downloads");
+    let args = dl.build_args("vb7_vxjVwnc", out);
+    for flag in [
+        "--newline",
+        "--no-overwrites",
+        "--no-playlist",
+        "--merge-output-format",
+    ] {
+        assert!(args.iter().any(|a| a == flag), "missing {flag}");
+    }
+    assert!(!args.iter().any(|a| a.contains("force-overwrites")));
+    let fmt_pos = args.iter().position(|a| a == "-f").unwrap();
+    assert_eq!(args[fmt_pos + 1], "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b");
+    let o_pos = args.iter().position(|a| a == "-o").unwrap();
+    assert!(args[o_pos + 1].ends_with("vb7_vxjVwnc.%(ext)s"));
+    assert!(args
+        .iter()
+        .any(|a| a.starts_with("download:KERYX-PROGRESS ")));
+    assert_eq!(
+        args.last().unwrap(),
+        "https://www.youtube.com/watch?v=vb7_vxjVwnc"
+    );
+    assert_eq!(
+        YtDlpDownloader::target_path(out, "vb7_vxjVwnc"),
+        out.join("vb7_vxjVwnc.mp4")
+    );
+    for bad in ["", "abc;rm -rf", "../etc", "a b"] {
+        assert!(YtDlpDownloader::validate_video_id(bad).is_err(), "{bad:?}");
+    }
+    assert!(YtDlpDownloader::validate_video_id("-Ab_12").is_ok());
+}
+
+#[test]
+fn test_tc_krx_036_progress_line_parsing() {
+    let p = |line: &str| YtDlpDownloader::parse_line(line);
+    assert_eq!(
+        p("KERYX-PROGRESS 1048576 4194304 NA"),
+        Some(DownloadEvent::Progress {
+            fraction: Some(0.25),
+            downloaded_bytes: 1_048_576
+        })
+    );
+    assert_eq!(
+        p("KERYX-PROGRESS 500 NA 1000"),
+        Some(DownloadEvent::Progress {
+            fraction: Some(0.5),
+            downloaded_bytes: 500
+        })
+    );
+    assert_eq!(
+        p("KERYX-PROGRESS 500 NA NA"),
+        Some(DownloadEvent::Progress {
+            fraction: None,
+            downloaded_bytes: 500
+        })
+    );
+    assert_eq!(
+        p("[download] Destination: x.mp4"),
+        Some(DownloadEvent::Log(
+            "[download] Destination: x.mp4".to_string()
+        ))
+    );
+    assert_eq!(p("   "), None);
+}
+
+#[test]
+fn test_tc_krx_036_existing_file_is_kept_and_not_redownloaded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let existing = tmp.path().join("KEEPME00001.mp4");
+    std::fs::write(&existing, b"original media").unwrap();
+    // A binary that cannot exist: if Keryx tried to run it, the call would fail.
+    let dl = YtDlpDownloader::new("keryx-no-such-yt-dlp-binary", "b");
+    let mut events = Vec::new();
+    let got = dl
+        .download("KEEPME00001", tmp.path(), &mut |e| events.push(e))
+        .unwrap();
+    assert_eq!(got, existing);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"original media");
+    assert!(events.is_empty());
+}
+
+/// Writes a fake `yt-dlp` batch script that prints progress and creates the output file.
+fn fake_yt_dlp(dir: &std::path::Path, exit_code: i32, out_file: &std::path::Path) -> String {
+    let script = dir.join(format!("fake-yt-dlp-{exit_code}.cmd"));
+    let body = if exit_code == 0 {
+        format!(
+            "@echo off\r\necho [youtube] fake start\r\necho KERYX-PROGRESS 0 1000 NA\r\necho KERYX-PROGRESS 500 1000 NA\r\necho KERYX-PROGRESS 1000 1000 NA\r\necho fake-mp4> \"{}\"\r\nexit /b 0\r\n",
+            out_file.display()
+        )
+    } else {
+        "@echo off\r\necho KERYX-PROGRESS 10 1000 NA\r\necho ERROR: [youtube] Private video. Sign in 1>&2\r\nexit /b 1\r\n"
+            .to_string()
+    };
+    std::fs::write(&script, body).unwrap();
+    script.to_string_lossy().to_string()
+}
+
+#[test]
+fn test_tc_krx_036_download_reports_progress_and_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out_dir = tmp.path().join("Downloads");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let target = YtDlpDownloader::target_path(&out_dir, "FAKEVID0001");
+
+    let ok_bin = fake_yt_dlp(tmp.path(), 0, &target);
+    let mut fractions = Vec::new();
+    let got = YtDlpDownloader::new(&ok_bin, "b")
+        .download("FAKEVID0001", &out_dir, &mut |e| {
+            if let DownloadEvent::Progress {
+                fraction: Some(f), ..
+            } = e
+            {
+                fractions.push(f);
+            }
+        })
+        .expect("fake download succeeds");
+    assert_eq!(got, target);
+    assert!(target.exists());
+    assert_eq!(fractions, vec![0.0, 0.5, 1.0]);
+
+    let fail_bin = fake_yt_dlp(tmp.path(), 1, &target);
+    let err = YtDlpDownloader::new(&fail_bin, "b")
+        .download("FAKEVID0002", &out_dir, &mut |_| {})
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Private video"), "stderr tail expected: {err}");
+    assert!(!YtDlpDownloader::target_path(&out_dir, "FAKEVID0002").exists());
+}
+
+#[test]
+fn test_tc_krx_036_hub_download_runs_off_thread_and_records_empty_raw_path_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = create_production_like_db(tmp.path());
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO videos (video_id, title, published_at) VALUES ('FAKEVID0003', 'x', '2026-11-08T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+    }
+    let out_dir = tmp.path().join("Downloads");
+    let target = YtDlpDownloader::target_path(&out_dir, "FAKEVID0003");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let bin = fake_yt_dlp(tmp.path(), 0, &target);
+
+    let mut config = keryx::config::KeryxConfig::load_from_path(std::path::Path::new(
+        "config/keryx_config.json",
+    ))
+    .unwrap();
+    config.paths.database_path = db.to_string_lossy().to_string();
+    config.paths.temp_downloads_dir = out_dir.to_string_lossy().to_string();
+    config.production_db.backup_dir =
+        Some(tmp.path().join("backups").to_string_lossy().to_string());
+    config.youtube_api.yt_dlp_binary = bin;
+
+    let mut hub = keryx::ui::YouTubeHub::new();
+    hub.config = Some(config);
+    hub.download_video("FAKEVID0003");
+    assert!(
+        hub.jobs.downloading.is_some(),
+        "download runs in the background"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while hub.jobs.downloading.is_some() && std::time::Instant::now() < deadline {
+        hub.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(hub.jobs.downloading.is_none(), "download finished");
+    let (vid, path) = hub.jobs.finished_download.clone().expect("finished");
+    assert_eq!(vid, "FAKEVID0003");
+    assert_eq!(path, target);
+    assert_eq!(hub.jobs.download_fraction, Some(1.0));
+
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let raw: String = conn
+        .query_row(
+            "SELECT local_raw_path FROM videos WHERE video_id='FAKEVID0003'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(std::path::PathBuf::from(raw), target);
+    let old1: String = conn
+        .query_row(
+            "SELECT local_raw_path FROM videos WHERE video_id='OLD1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(old1.ends_with("OLD1.mp4"), "existing raw paths untouched");
+    assert!(
+        tmp.path().join("backups").exists(),
+        "backup before the DB write"
+    );
 }

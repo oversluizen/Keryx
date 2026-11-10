@@ -6,6 +6,7 @@
 use crate::domain::VideoCatalogEntry;
 use crate::error::KeryxError;
 use crate::storage::{CatalogLoader, ProductionDbWriter, SyncReport};
+use crate::ui::youtube_downloads::DownloadJobEvent;
 use crate::ui::youtube_hub::{HubEvent, YouTubeHub};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,8 @@ pub enum JobEvent {
     },
     /// A job failed with a Dutch, secret-free message.
     Failed(String),
+    /// `yt-dlp` download / update job update.
+    Download(DownloadJobEvent),
 }
 
 /// Job flags and results shared with the UI.
@@ -37,12 +40,22 @@ pub struct JobState {
     pub refreshing: bool,
     /// Reloaded catalog waiting to be merged into Step 1 by the shell.
     pub refreshed_catalog: Option<Vec<VideoCatalogEntry>>,
+    /// Video id of the running download.
+    pub downloading: Option<String>,
+    /// Completed fraction of the running download, when known.
+    pub download_fraction: Option<f32>,
+    /// Bytes downloaded of the current stream.
+    pub download_bytes: u64,
+    /// Finished download waiting to be applied to the Step 1 catalog by the shell.
+    pub finished_download: Option<(String, PathBuf)>,
+    /// `true` while `yt-dlp -U` runs.
+    pub updating_yt_dlp: bool,
 }
 
 impl JobState {
     /// `true` while any job runs.
     pub fn is_busy(&self) -> bool {
-        self.refreshing
+        self.refreshing || self.downloading.is_some() || self.updating_yt_dlp
     }
 }
 
@@ -150,6 +163,7 @@ impl YouTubeHub {
                 self.pending_toasts.push(msg.clone());
                 self.status_nl = msg;
             }
+            JobEvent::Download(ev) => self.apply_download_event(ev),
         }
     }
 }

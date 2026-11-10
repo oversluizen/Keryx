@@ -314,6 +314,9 @@ impl StudioShell {
         if let Some(fresh) = self.youtube.jobs.refreshed_catalog.take() {
             self.step_ingest.merge_refreshed_catalog(fresh);
         }
+        if let Some((video_id, path)) = self.youtube.jobs.finished_download.take() {
+            self.step_ingest.apply_finished_download(&video_id, &path);
+        }
         if let Some(candidate) = self.step_ingest.pending_short_from_text.take() {
             self.step_shorts.source_video_path = self.step_ingest.video_path.clone();
             self.step_shorts.apply_short_candidate(&candidate);

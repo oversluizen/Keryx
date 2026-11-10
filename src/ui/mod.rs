@@ -18,6 +18,7 @@ pub mod studio_shell_state;
 pub mod theme;
 pub mod transcript_selector_panel;
 pub mod video_library_panel;
+pub mod youtube_downloads;
 pub mod youtube_hub;
 pub mod youtube_jobs;
 pub mod youtube_panel;

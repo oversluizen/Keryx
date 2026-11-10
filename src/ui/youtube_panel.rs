@@ -9,8 +9,11 @@ use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::theme::StudioThemeTokens;
 use crate::ui::youtube_hub::YouTubeHub;
 use egui::Ui;
-use egui_macview::{MacButtonCell, MacCard, MacTheme};
+use egui_macview::{MacButtonCell, MacCard, MacProgressIndicator, MacTheme};
 use std::collections::HashMap;
+
+/// Bytes per MiB for the download progress label.
+const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
 
 impl StepIngestCut {
     /// Merges a catalog reloaded from `sermons.db` into the session catalog.
@@ -49,12 +52,24 @@ impl StepIngestCut {
         self.selected_video_row.clear();
         added
     }
+
+    /// Points the catalog entry (and the loaded video, when active) at a finished download.
+    pub fn apply_finished_download(&mut self, video_id: &str, path: &std::path::Path) {
+        let path_str = path.to_string_lossy().to_string();
+        if let Some(e) = self.catalog.iter_mut().find(|e| e.video_id == video_id) {
+            e.video_path = path_str.clone();
+        }
+        if self.active_video_id == video_id {
+            self.video_path = path_str;
+            self.spawn_media_inspection();
+        }
+    }
 }
 
 /// Renders the YouTube connection card above the video library.
 pub fn render_youtube_panel(
     hub: &mut YouTubeHub,
-    _step: &mut StepIngestCut,
+    step: &mut StepIngestCut,
     ui: &mut Ui,
     theme: &MacTheme,
     tokens: &StudioThemeTokens,
@@ -63,6 +78,8 @@ pub fn render_youtube_panel(
     let mut do_connect = false;
     let mut do_login = false;
     let mut do_refresh = false;
+    let mut do_download = false;
+    let mut do_update = false;
     MacCard::new()
         .theme(theme)
         .show_content(ui, |card_ui, _style| {
@@ -90,7 +107,32 @@ pub fn render_youtube_panel(
                     .enabled(hub.session.is_some() && !hub.jobs.refreshing)
                     .theme(theme);
                 do_refresh = row.add(refresh).clicked();
+                let local_exists = std::path::Path::new(&step.video_path).is_file();
+                let dl_label = format!("Download {} (yt-dlp)", step.active_video_id);
+                let download = MacButtonCell::new(&dl_label)
+                    .enabled(
+                        hub.config.is_some() && hub.jobs.downloading.is_none() && !local_exists,
+                    )
+                    .theme(theme);
+                do_download = row.add(download).clicked();
+                let update = MacButtonCell::new("yt-dlp bijwerken (-U)")
+                    .enabled(hub.config.is_some() && !hub.jobs.updating_yt_dlp)
+                    .theme(theme);
+                do_update = row.add(update).clicked();
             });
+            if let Some(vid) = hub.jobs.downloading.clone() {
+                card_ui.add_space(tokens.row_spacing);
+                let mb = hub.jobs.download_bytes / BYTES_PER_MEBIBYTE;
+                let label = format!("{vid}: {mb} MiB");
+                let bar = match hub.jobs.download_fraction {
+                    Some(f) => MacProgressIndicator::bar(f).show_percentage(true),
+                    None => MacProgressIndicator::new().indeterminate(card_ui.input(|i| i.time)),
+                };
+                bar.label(&label)
+                    .width(tokens.search_field_width)
+                    .theme(theme)
+                    .show(card_ui);
+            }
         });
     ui.add_space(tokens.row_spacing);
     if do_login {
@@ -100,5 +142,11 @@ pub fn render_youtube_panel(
     }
     if do_refresh {
         hub.refresh_db();
+    }
+    if do_download {
+        hub.download_video(&step.active_video_id);
+    }
+    if do_update {
+        hub.update_yt_dlp();
     }
 }
