@@ -137,6 +137,7 @@ fn run_accept_loop(
     while !stop_flag.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((mut stream, _peer)) => {
+                let _ = stream.set_nonblocking(false);
                 let _ =
                     stream.set_read_timeout(Some(Duration::from_millis(SOCKET_IO_TIMEOUT_MS)));
                 let _ =
