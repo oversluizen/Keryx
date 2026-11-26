@@ -4,14 +4,15 @@
 //! - SPEC-001 `TC-KRX-028` & `TC-KRX-031`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
-use crate::domain::VideoFilterStatus;
+use crate::domain::{RedactionMode, VideoFilterStatus};
 use crate::ui::step_ingest_cut::StepIngestCut;
+use crate::ui::studio_ux_controls::render_step1_player_view;
 use crate::ui::theme::StudioThemeTokens;
 use egui::Ui;
 use egui_macview::{
-    MacButtonCell, MacCard, MacInputCell, MacPathComponent, MacPathControl, MacPopUpButton,
-    MacScrollView, MacSearchField, MacSegmentedControl, MacTableColumn, MacTableView, MacTheme,
-    MacThumbnailCell, MacTimelineZone, MacTrimScrubber,
+    MacButtonCell, MacCard, MacDisclosureGroup, MacInputCell, MacPathComponent, MacPathControl,
+    MacPopUpButton, MacScrollView, MacSearchField, MacSegmentedControl, MacTableColumn,
+    MacTableView, MacTheme, MacThumbnailCell, MacTimelineZone, MacTrimScrubber,
 };
 
 /// Renders the Video Library Overview with search bar, workflow status filter, and interactive selection table.
@@ -43,7 +44,7 @@ pub fn render_video_library_section(
             .theme(theme)
             .show(bar_ui);
 
-        bar_ui.add_space(tokens.row_spacing);
+        tokens.row_gap(bar_ui);
 
         let status_labels = ["Alle", "Nieuw", "In Bewerking", "Gepubliceerd"];
         let mut status_idx = step.library_filter.status_filter.to_index();
@@ -109,85 +110,101 @@ pub fn render_video_library_section(
     }
 }
 
-/// Renders the pastoral censorship & privacy redaction table and input controls for [`StepIngestCut`].
+/// Renders the pastoral censorship & privacy redaction table and input controls inside a `MacDisclosureGroup` (`REQ-KRX-041-03`).
 pub fn render_redaction_section(
     step: &mut StepIngestCut,
     ui: &mut Ui,
     theme: &MacTheme,
     tokens: &StudioThemeTokens,
 ) {
-    ui.label(
-        egui::RichText::new("Pastorale Censuur & Privacy-Redactie:")
-            .strong()
-            .color(theme.label()),
-    );
-    ui.add_space(tokens.row_spacing);
-
-    let cols = [
-        MacTableColumn::new("Start (s)", tokens.inspector_initial_width * 0.5),
-        MacTableColumn::new("Eind (s)", tokens.inspector_initial_width * 0.5),
-        MacTableColumn::new("Actie", tokens.inspector_initial_width * 0.5),
-        MacTableColumn::new("Reden", tokens.inspector_initial_width),
-    ];
-    MacTableView::new(
-        "pastoral_redactions_table",
-        &cols,
-        step.redactions.len(),
-        &mut step.selected_redaction_row,
+    let mut is_open = step.redaction_disclosure_open;
+    let disc = MacDisclosureGroup::new(
+        "step1_redaction_disclosure",
+        "Pastorale Censuur & Privacy-Redactie (SpliceCut / MuteAudio)",
+        &mut is_open,
     )
-    .row_height(tokens.table_row_height)
+    .with_trailing_add_button(true)
     .theme(theme)
-    .show(ui, |cell_ui, row, col| {
-        if let Some(seg) = step.redactions.get(row) {
-            let txt = match col {
-                0 => format!("{:.1}s", seg.start_sec),
-                1 => format!("{:.1}s", seg.end_sec),
-                2 => seg.mode.label_nl().to_string(),
-                _ => seg.reason.clone(),
+    .show(ui, |disc_ui| {
+        let cols = [
+            MacTableColumn::new("Start (s)", tokens.inspector_initial_width * 0.5),
+            MacTableColumn::new("Eind (s)", tokens.inspector_initial_width * 0.5),
+            MacTableColumn::new("Actie", tokens.inspector_initial_width * 0.5),
+            MacTableColumn::new("Reden", tokens.inspector_initial_width),
+        ];
+        MacTableView::new(
+            "pastoral_redactions_table",
+            &cols,
+            step.redactions.len(),
+            &mut step.selected_redaction_row,
+        )
+        .row_height(tokens.table_row_height)
+        .theme(theme)
+        .show(disc_ui, |cell_ui, row, col| {
+            if let Some(seg) = step.redactions.get(row) {
+                let txt = match col {
+                    0 => format!("{:.1}s", seg.start_sec),
+                    1 => format!("{:.1}s", seg.end_sec),
+                    2 => seg.mode.label_nl().to_string(),
+                    _ => seg.reason.clone(),
+                };
+                cell_ui.label(egui::RichText::new(txt).color(theme.label()));
+            }
+        });
+
+        tokens.row_gap(disc_ui);
+        disc_ui.horizontal(|row_ui| {
+            MacInputCell::new("redact_start_input", &mut step.draft_redact_start_sec)
+                .placeholder("Start (s)")
+                .width(tokens.short_preview_width * 0.5)
+                .theme(theme)
+                .show(row_ui);
+            MacInputCell::new("redact_end_input", &mut step.draft_redact_end_sec)
+                .placeholder("Eind (s)")
+                .width(tokens.short_preview_width * 0.5)
+                .theme(theme)
+                .show(row_ui);
+            let modes = ["Wegknippen (Cut)", "Dempen (Mute)"];
+            let mut mode_idx = step.draft_redact_mode_idx;
+            MacPopUpButton::new(&mut mode_idx, &modes)
+                .theme(theme)
+                .show(row_ui);
+            step.draft_redact_mode_idx = mode_idx;
+            MacInputCell::new("redact_reason_input", &mut step.draft_redact_reason)
+                .placeholder("Reden (bijv. persoonlijke voorbede / Q&A naam)")
+                .width(tokens.short_preview_width)
+                .theme(theme)
+                .show(row_ui);
+        });
+
+        tokens.row_gap(disc_ui);
+        disc_ui.horizontal(|btn_ui| {
+            let add_btn = MacButtonCell::new("Voeg Censuur-interval Toe").theme(theme);
+            if btn_ui.add(add_btn).clicked() {
+                let _ = step.add_redaction_from_inputs();
+            }
+            if let Some(&sel_idx) = step.selected_redaction_row.iter().next() {
+                let del_btn = MacButtonCell::new("Verwijder Geselecteerd Interval").theme(theme);
+                if btn_ui.add(del_btn).clicked() {
+                    step.remove_redaction(sel_idx);
+                    step.selected_redaction_row.clear();
+                }
+            }
+        });
+    });
+    step.redaction_disclosure_open = is_open;
+    if disc.trailing_clicked {
+        if !step.selected_transcript_segments.is_empty() {
+            let mode = if step.draft_redact_mode_idx == 0 {
+                RedactionMode::SpliceCut
+            } else {
+                RedactionMode::MuteAudio
             };
-            cell_ui.label(egui::RichText::new(txt).color(theme.label()));
-        }
-    });
-
-    ui.add_space(tokens.row_spacing);
-    ui.horizontal(|row_ui| {
-        MacInputCell::new("redact_start_input", &mut step.draft_redact_start_sec)
-            .placeholder("Start (s)")
-            .width(tokens.short_preview_width * 0.5)
-            .theme(theme)
-            .show(row_ui);
-        MacInputCell::new("redact_end_input", &mut step.draft_redact_end_sec)
-            .placeholder("Eind (s)")
-            .width(tokens.short_preview_width * 0.5)
-            .theme(theme)
-            .show(row_ui);
-        let modes = ["Wegknippen (Cut)", "Dempen (Mute)"];
-        let mut mode_idx = step.draft_redact_mode_idx;
-        MacPopUpButton::new(&mut mode_idx, &modes)
-            .theme(theme)
-            .show(row_ui);
-        step.draft_redact_mode_idx = mode_idx;
-        MacInputCell::new("redact_reason_input", &mut step.draft_redact_reason)
-            .placeholder("Reden (bijv. persoonlijke voorbede / Q&A naam)")
-            .width(tokens.short_preview_width)
-            .theme(theme)
-            .show(row_ui);
-    });
-
-    ui.add_space(tokens.row_spacing);
-    ui.horizontal(|btn_ui| {
-        let add_btn = MacButtonCell::new("Voeg Censuur-interval Toe").theme(theme);
-        if btn_ui.add(add_btn).clicked() {
+            let _ = step.redact_selected_text(mode, "Toegevoegd via + knop");
+        } else {
             let _ = step.add_redaction_from_inputs();
         }
-        if let Some(&sel_idx) = step.selected_redaction_row.iter().next() {
-            let del_btn = MacButtonCell::new("Verwijder Geselecteerd Interval").theme(theme);
-            if btn_ui.add(del_btn).clicked() {
-                step.remove_redaction(sel_idx);
-                step.selected_redaction_row.clear();
-            }
-        }
-    });
+    }
 }
 
 /// Renders the source media path controls, timeline scrubber, and trim summary card for [`StepIngestCut`].
@@ -260,7 +277,7 @@ pub fn render_timeline_scrubber_section(
         step.trigger_frame_if_idle();
     }
 
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
     let summary_text = format!(
         "In: {:.1}s  |  Uit: {:.1}s  |  Playhead: {:.1}s  |  Geknipte Duur: {:.1}s  |  Censuur-blokken: {}",
         step.in_point_sec,
@@ -298,6 +315,7 @@ pub fn render_timeline_scrubber_section(
                 .show_content(info_ui, |card_ui, _style| {
                     card_ui.label(egui::RichText::new(&summary_text).color(theme.label()));
                 });
+            render_step1_player_view(step, info_ui, theme, tokens);
         });
     });
 }

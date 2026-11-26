@@ -1,6 +1,6 @@
 //! Clean markdown formatting for colleague speakers and Q&A interaction parsing.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// Structured section within a sermon transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +38,7 @@ impl SpokenSermonFormatter {
         date: &str,
         video_url: &str,
         sections: &[TranscriptSection],
-        corrections: &HashMap<String, String>,
+        corrections: &BTreeMap<String, String>,
     ) -> String {
         let mut doc = Vec::new();
 
@@ -111,7 +111,7 @@ impl SpokenSermonFormatter {
     }
 
     /// Applies phonetic Whisper replacement dictionary.
-    fn apply_corrections(text: &str, corrections: &HashMap<String, String>) -> String {
+    fn apply_corrections(text: &str, corrections: &BTreeMap<String, String>) -> String {
         let mut corrected = text.to_string();
         for (incorrect, correct) in corrections {
             corrected = corrected.replace(incorrect, correct);

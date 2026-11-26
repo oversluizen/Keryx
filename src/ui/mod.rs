@@ -3,9 +3,11 @@
 //! Grounded in AppKit design language via `egui-macview` v0.5.0,
 //! adhering to GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300).
 
+pub mod audio_zones_worker_ui;
 pub mod inspector_panel;
 pub mod media_preview_worker;
 pub mod shorts_highlights;
+pub mod shorts_render_worker_ui;
 pub mod sidebar_panel;
 pub mod step_audio_zones;
 pub mod step_ingest_cut;
@@ -15,6 +17,8 @@ pub mod studio_app;
 pub mod studio_seeder;
 pub mod studio_shell;
 pub mod studio_shell_state;
+pub mod studio_ux_controls;
+pub mod text_alignment_worker_ui;
 pub mod theme;
 pub mod transcript_selector_panel;
 pub mod video_library_panel;
@@ -37,6 +41,11 @@ pub use studio_seeder::{
     load_or_seed_workflow_steps, seed_default_transcript, seed_video_catalog, seed_workflow_steps,
 };
 pub use studio_shell::{format_tracked_small_caps, StudioShell, StudioTab};
+pub use studio_shell_state::StudioSnapshot;
+pub use studio_ux_controls::{
+    default_scheduled_mac_date, format_mac_date_iso8601, is_valid_mac_date,
+    parse_iso8601_to_mac_date,
+};
 pub use theme::StudioThemeTokens;
 pub use transcript_selector_panel::render_transcript_selector_section;
 pub use video_library_panel::render_video_library_section;

@@ -1,9 +1,10 @@
 //! Step 3: Spoken Sermon Markdown, YouTube Metadata & Podcast RSS view for Keryx Studio.
 //!
 //! Normative References:
-//! - SPEC-001 `TC-KRX-020` & `TC-KRX-027`
+//! - SPEC-001 `TC-KRX-020`, `TC-KRX-027` & `TC-KRX-039`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
+use crate::services::Step3TextWorkerUpdate;
 use crate::ui::inspector_panel::render_podcast_rss_section;
 use crate::ui::theme::StudioThemeTokens;
 use crate::ui::youtube_publish::PublishAction;
@@ -13,6 +14,7 @@ use egui_macview::{
     MacTheme, MacTokenField,
 };
 use std::collections::BTreeSet;
+use std::sync::{mpsc, Arc, Mutex};
 
 /// Step 3 State and Controller: Sermon text editor, chapters, Q&A, YouTube metadata, and Podcast RSS.
 #[derive(Debug, Clone)]
@@ -59,6 +61,13 @@ pub struct StepTextMetadata {
     pub youtube_updated: bool,
     /// Controle 2 approved publication waiting for the shell to start it (`TC-KRX-037`).
     pub pending_publish: Option<PublishAction>,
+    /// Whether an asynchronous Whisper or Ollama alignment job is running (`TC-KRX-039`).
+    pub is_aligning: bool,
+    /// Clear Dutch status or error message for Step 3 Whisper/Ollama alignment.
+    pub status_nl: String,
+    /// Pending user click on the Ollama alignment action button.
+    pub pending_align_request: bool,
+    pub(crate) worker_rx: Option<Arc<Mutex<mpsc::Receiver<Step3TextWorkerUpdate>>>>,
 }
 
 impl StepTextMetadata {
@@ -93,51 +102,11 @@ impl StepTextMetadata {
             gate2_approved: false,
             youtube_updated: false,
             pending_publish: None,
+            is_aligning: false,
+            status_nl: "Gereed voor lokale Ollama-uitlijning (qwen3.5:9b / gemma4)".to_string(),
+            pending_align_request: false,
+            worker_rx: None,
         }
-    }
-
-    /// Adds a chapter marker (timecode in HH:MM:SS or MM:SS and descriptive title).
-    pub fn add_chapter(&mut self, timecode: impl Into<String>, title: impl Into<String>) {
-        self.chapters.push((timecode.into(), title.into()));
-    }
-
-    /// Adds a Q&A question-and-answer pair.
-    pub fn add_qa(&mut self, question: impl Into<String>, answer: impl Into<String>) {
-        self.qa_pairs.push((question.into(), answer.into()));
-    }
-
-    /// Calculates total tag character count according to YouTube's counting scheme.
-    pub fn tags_char_count(&self) -> usize {
-        if self.tags.is_empty() {
-            return 0;
-        }
-        let total_chars: usize = self.tags.iter().map(|t| t.len()).sum();
-        total_chars + self.tags.len()
-    }
-
-    /// Checks if the current tag list exceeds the configured character budget.
-    pub fn is_over_tag_budget(&self) -> bool {
-        self.tags_char_count() > self.max_tags_budget
-    }
-
-    /// Switches the active segmented view tab.
-    pub fn set_selected_tab(&mut self, tab: usize) {
-        self.selected_tab = tab;
-    }
-
-    /// Sets human approval for Controle 2 (`gate2_approved`).
-    pub fn approve_gate2(&mut self) {
-        self.gate2_approved = true;
-    }
-
-    /// Marks the metadata as synchronized to YouTube.
-    pub fn mark_youtube_updated(&mut self) {
-        self.youtube_updated = true;
-    }
-
-    /// Marks the podcast MP3 and `podcast.xml` feed as published to R2/S3.
-    pub fn mark_podcast_published(&mut self) {
-        self.podcast_published = true;
     }
 
     /// Renders the Step 3 Text, YouTube Metadata, and Podcast RSS interface.
@@ -147,8 +116,19 @@ impl StepTextMetadata {
                 .strong()
                 .color(theme.label()),
         );
+        tokens.row_gap(ui);
 
-        ui.add_space(tokens.row_spacing);
+        ui.horizontal(|top_row| {
+            let align_btn =
+                MacButtonCell::new("Lijn Preektekst & Metadata Uit (Ollama qwen3.5:9b / gemma4)")
+                    .enabled(!self.is_aligning)
+                    .theme(theme);
+            if top_row.add(align_btn).clicked() {
+                self.pending_align_request = true;
+            }
+            top_row.label(egui::RichText::new(&self.status_nl).color(theme.secondary_label()));
+        });
+        tokens.row_gap(ui);
 
         let tab_options = [
             "Uitgeschreven Preek (.md)",
@@ -162,8 +142,7 @@ impl StepTextMetadata {
                 cur_tab = idx;
             });
         self.selected_tab = cur_tab;
-
-        ui.add_space(tokens.panel_padding);
+        tokens.panel_gap(ui);
 
         match self.selected_tab {
             0 => self.render_markdown_and_qa_tab(ui, theme, tokens),
@@ -171,8 +150,7 @@ impl StepTextMetadata {
             _ => render_podcast_rss_section(self, ui, theme, tokens),
         }
 
-        ui.add_space(tokens.panel_padding);
-
+        tokens.panel_gap(ui);
         let gate2_label = if self.gate2_approved {
             "Controle 2: Goedgekeurd (Tekst & Podcast)"
         } else {
@@ -197,7 +175,7 @@ impl StepTextMetadata {
                 .strong()
                 .color(theme.label()),
         );
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
         MacCard::new().theme(theme).show_content(ui, |c_ui, _| {
             c_ui.label(
                 egui::RichText::new(&self.markdown_text)
@@ -206,7 +184,7 @@ impl StepTextMetadata {
             );
         });
 
-        ui.add_space(tokens.panel_padding);
+        tokens.panel_gap(ui);
         ui.label(
             egui::RichText::new("Zaalvragen & Verdieping (Q&A):")
                 .strong()
@@ -249,7 +227,7 @@ impl StepTextMetadata {
             .theme(theme)
             .show(ui);
 
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
         ui.label(
             egui::RichText::new("YouTube Beschrijving (Samenvatting):")
                 .strong()
@@ -259,7 +237,7 @@ impl StepTextMetadata {
             c_ui.label(egui::RichText::new(&self.youtube_description).color(theme.label()));
         });
 
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
         ui.label(
             egui::RichText::new("Vergrendeld Kerkprofiel & Footer (Onwijzigbaar):")
                 .color(theme.secondary_label()),
@@ -272,7 +250,7 @@ impl StepTextMetadata {
             );
         });
 
-        ui.add_space(tokens.panel_padding);
+        tokens.panel_gap(ui);
         ui.label(
             egui::RichText::new("Hoofdstukken (Chapters):")
                 .strong()
@@ -298,7 +276,7 @@ impl StepTextMetadata {
             }
         });
 
-        ui.add_space(tokens.panel_padding);
+        tokens.panel_gap(ui);
         let tag_label = format!(
             "YouTube Tags (Budget: {}/{} tekens):",
             self.tags_char_count(),
@@ -315,7 +293,7 @@ impl StepTextMetadata {
             .theme(theme)
             .show(ui);
 
-        ui.add_space(tokens.panel_padding);
+        tokens.panel_gap(ui);
         let update_label = if self.youtube_updated {
             "YouTube Beschrijving Bijgewerkt"
         } else {

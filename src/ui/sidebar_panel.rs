@@ -117,7 +117,7 @@ pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: 
             .max_rect(menu_bar_rect)
             .layout(Layout::left_to_right(Align::Center)),
     );
-    menu_ui.add_space(tokens.menu_bar_spacing);
+    tokens.menu_bar_leading_gap(&mut menu_ui);
     if let Some(action) = MacMenuBar::new(
         &shell.menus,
         &mut shell.open_menu_idx,
@@ -218,7 +218,6 @@ pub fn render_sidebar_panel(
 }
 
 /// Renders the center scrollable step canvas and the 24pt AppKit canvas footer.
-#[allow(clippy::too_many_arguments)]
 pub fn render_center_canvas_and_footer(
     center_ui: &mut egui::Ui,
     theme: &MacTheme,
@@ -257,7 +256,7 @@ pub fn render_center_canvas_and_footer(
         .max_height(scroll_h)
         .max_width(avail_rect.width())
         .show(&mut step_ui, |scroll_ui| {
-            scroll_ui.add_space(tokens.panel_padding);
+            tokens.panel_gap(scroll_ui);
             match active_tab {
                 StudioTab::IngestCut => {
                     render_youtube_panel(youtube, step_ingest, scroll_ui, theme, tokens);
@@ -273,7 +272,7 @@ pub fn render_center_canvas_and_footer(
                     step_shorts.show(scroll_ui, theme, tokens);
                 }
             }
-            scroll_ui.add_space(tokens.panel_padding);
+            tokens.panel_gap(scroll_ui);
         });
 
     let footer_rect = Rect::from_min_size(
@@ -294,13 +293,29 @@ pub fn render_center_canvas_and_footer(
 }
 
 impl StudioShell {
-    /// Returns human-readable label for the specified studio tab.
-    pub fn tab_name(&self, tab: StudioTab) -> &'static str {
+    /// Validates all internal state invariants of the StudioShell and its 4 workflow steps (`GL-1015 Regel 12`, `REQ-KRX-GRD-03`).
+    pub fn validate_invariants(&self) -> Result<(), String> {
+        if self.appearance_idx >= 3 {
+            return Err(format!("StudioShell invalid appearance_idx: {}", self.appearance_idx));
+        }
+        if !self.sidebar_width.is_finite() || !self.inspector_width.is_finite() {
+            return Err("StudioShell non-finite sidebar or inspector width".to_string());
+        }
+        self.i18n.validate().map_err(|e| e.to_string())?;
+        self.step_ingest.validate_invariants()?;
+        self.step_audio.validate_invariants()?;
+        self.step_text.validate_invariants()?;
+        self.step_shorts.validate_invariants()?;
+        Ok(())
+    }
+
+    /// Returns localized human-readable label for the specified studio tab (`REQ-KRX-044-03`).
+    pub fn tab_name(&self, tab: StudioTab) -> &str {
         match tab {
-            StudioTab::IngestCut => "1. Ingest & Knip",
-            StudioTab::AudioZones => "2. Audio-Zones & Herstel",
-            StudioTab::TextMetadata => "3. Tekst & YouTube Metadata",
-            StudioTab::ShortsStudio => "4. Shorts Studio & Reels",
+            StudioTab::IngestCut => &self.i18n.step1_title,
+            StudioTab::AudioZones => &self.i18n.step2_title,
+            StudioTab::TextMetadata => &self.i18n.step3_title,
+            StudioTab::ShortsStudio => &self.i18n.step4_title,
         }
     }
 

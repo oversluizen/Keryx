@@ -144,7 +144,6 @@ pub struct VideoCatalogEntry {
 
 impl VideoCatalogEntry {
     /// Constructs a new [`VideoCatalogEntry`] with empty transcript/redactions collections.
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         video_id: impl Into<String>,
         service_date: impl Into<String>,

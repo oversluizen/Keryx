@@ -13,21 +13,34 @@ autotests = false
 [dependencies]
 egui = { version = "0.37.0", default-features = false }
 eframe = { version = "0.37.0", features = ["glow", "wgpu"] }
-egui-macview = { version = "0.5.0", path = "../egui-macview" }
+egui-macview = { path = "../egui-macview" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
-rusqlite = { version = "0.32", features = ["bundled"] }
 statig = "0.3"
 undo = "0.52"
 approx = "0.5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-ureq = { version = "2.12", features = ["json"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.2"
 url = "2.5"
+hound = "3.5"
+rusty-s3 = "0.7"
+quick-xml = "0.37"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+ureq = { version = "2.12", features = ["json"] }
+rodio = { version = "0.20", default-features = false, features = ["wav"] }
+rfd = "0.15"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
@@ -35,7 +48,6 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 [dev-dependencies]
 rstest = "0.24"
 proptest = "1.6"
-mockall = "0.13"
 tempfile = "3.14"
 
 [[test]]
@@ -47,6 +59,10 @@ name = "keryx_core_invariants_tests"
 path = "tests/keryx_core_invariants_tests.rs"
 
 [[test]]
+name = "keryx_redaction_and_linker_tests"
+path = "tests/keryx_redaction_and_linker_tests.rs"
+
+[[test]]
 name = "keryx_services_tests"
 path = "tests/keryx_services_tests.rs"
 
@@ -55,5 +71,63 @@ name = "keryx_ui_studio_tests"
 path = "tests/keryx_ui_studio_tests.rs"
 
 [[test]]
+name = "keryx_ui_workflow_and_selection_tests"
+path = "tests/keryx_ui_workflow_and_selection_tests.rs"
+
+[[test]]
 name = "keryx_youtube_tests"
 path = "tests/keryx_youtube_tests.rs"
+
+[[test]]
+name = "keryx_youtube_db_sync_tests"
+path = "tests/keryx_youtube_db_sync_tests.rs"
+
+[[test]]
+name = "keryx_youtube_download_and_publish_tests"
+path = "tests/keryx_youtube_download_and_publish_tests.rs"
+
+[[test]]
+name = "keryx_audio_restoration_worker_tests"
+path = "tests/keryx_audio_restoration_worker_tests.rs"
+
+[[test]]
+name = "keryx_whisper_and_ollama_worker_tests"
+path = "tests/keryx_whisper_and_ollama_worker_tests.rs"
+
+[[test]]
+name = "keryx_shorts_render_worker_tests"
+path = "tests/keryx_shorts_render_worker_tests.rs"
+
+[[test]]
+name = "keryx_wasm_and_whisper_server_tests"
+path = "tests/keryx_wasm_and_whisper_server_tests.rs"
+
+[[test]]
+name = "keryx_studio_ux_controls_tests"
+path = "tests/keryx_studio_ux_controls_tests.rs"
+
+[[test]]
+name = "keryx_workspace_checkpoint_tests"
+path = "tests/keryx_workspace_checkpoint_tests.rs"
+
+[[test]]
+name = "keryx_calibration_and_i18n_tests"
+path = "tests/keryx_calibration_and_i18n_tests.rs"
+
+[[test]]
+name = "keryx_cloud_and_lifecycle_tests"
+path = "tests/keryx_cloud_and_lifecycle_tests.rs"
+
+[lints.rust]
+unsafe_code = "deny"
+dead_code = "deny"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+iter_over_hash_type = "deny"

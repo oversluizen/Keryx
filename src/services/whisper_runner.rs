@@ -1,10 +1,14 @@
-//! Whisper JSON transcript parser and word-bounded SubRip SRT subtitle generator.
+//! Whisper JSON transcript parser, `whisper-cli` subprocess runner, atomic transcript archiving,
+//! and word-bounded SubRip SRT subtitle generator (`TC-KRX-015`, `TC-KRX-032`, `TC-KRX-039`).
 
-use crate::config::TimeScales;
+use crate::config::{TimeScales, WhisperConfig};
 use crate::error::KeryxError;
+use crate::services::ProcessFfmpegRunner;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 fn default_language_nl() -> String {
     "nl".to_string()
@@ -50,6 +54,15 @@ pub struct WhisperTranscript {
     pub segments: Vec<WhisperSegment>,
 }
 
+/// Output of a completed `whisper-cli` transcription and atomic archive write (`REQ-KRX-039-01`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WhisperArchiveReport {
+    /// Parsed and normalized [`WhisperTranscript`].
+    pub transcript: WhisperTranscript,
+    /// Finalized atomic path `<archive_dir>/<video_id>_transcript.json`.
+    pub archived_json_path: PathBuf,
+}
+
 /// Abstract trait for Whisper transcription and subtitle formatting.
 pub trait WhisperServiceTrait: Send + Sync {
     /// Deserializes a Whisper transcription from an audio or JSON file.
@@ -62,14 +75,112 @@ pub trait WhisperServiceTrait: Send + Sync {
         start_sec: f64,
         end_sec: f64,
         max_chars_per_line: usize,
-        corrections: &HashMap<String, String>,
+        corrections: &BTreeMap<String, String>,
     ) -> Result<String, KeryxError>;
 }
 
-/// Production Whisper transcript service providing word-boundary formatting.
+/// Production Whisper transcript service providing word-boundary formatting and `whisper-cli` execution.
 pub struct WhisperTranscriptService;
 
 impl WhisperTranscriptService {
+    /// Builds deterministic, shell-free CLI arguments for `whisper-cli` (`REQ-KRX-039-01`).
+    pub fn build_whisper_cli_args(
+        media_path: &Path,
+        output_prefix: &Path,
+        config: &WhisperConfig,
+    ) -> Result<Vec<String>, KeryxError> {
+        if !media_path.is_file() {
+            return Err(KeryxError::Validation(format!(
+                "Mediabestand voor whisper-cli niet gevonden: {}",
+                media_path.display()
+            )));
+        }
+        let mut args = vec![
+            "-m".to_string(),
+            config.model_name.clone(),
+            "-l".to_string(),
+            config.language.clone(),
+            "-bs".to_string(),
+            config.beam_size.to_string(),
+        ];
+        if config.word_timestamps {
+            args.push("-ojf".to_string());
+        } else {
+            args.push("-oj".to_string());
+        }
+        args.push("-of".to_string());
+        args.push(output_prefix.to_string_lossy().into_owned());
+        args.push("-f".to_string());
+        args.push(media_path.to_string_lossy().into_owned());
+        Ok(args)
+    }
+
+    /// Executes `whisper-cli`, normalizes the resulting JSON transcript, and atomically archives it via `.tmp.json` (`REQ-KRX-039-01`).
+    pub fn run_whisper_cli_and_archive(
+        whisper_bin: &Path,
+        media_path: &Path,
+        video_id: &str,
+        config: &WhisperConfig,
+        archive_dir: &Path,
+    ) -> Result<WhisperArchiveReport, KeryxError> {
+        if video_id.trim().is_empty() {
+            return Err(KeryxError::Validation(
+                "video_id mag niet leeg zijn voor whisper-cli archivering".to_string(),
+            ));
+        }
+        fs::create_dir_all(archive_dir)?;
+        let raw_prefix = archive_dir.join(format!("{video_id}_whisper_raw.tmp"));
+        let raw_json_path = archive_dir.join(format!("{video_id}_whisper_raw.tmp.json"));
+        let args = Self::build_whisper_cli_args(media_path, &raw_prefix, config)?;
+
+        let resolved_bin = ProcessFfmpegRunner::resolve_media_binary(whisper_bin);
+        let mut cmd = Command::new(&resolved_bin);
+        cmd.stdin(Stdio::null()).args(&args);
+        crate::services::hide_console_window(&mut cmd);
+
+        let output = cmd.output().map_err(|e| {
+            let _ = fs::remove_file(&raw_json_path);
+            KeryxError::Validation(format!(
+                "whisper-cli kon niet starten ({}): {e}",
+                resolved_bin.display()
+            ))
+        })?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&raw_json_path);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(KeryxError::Validation(format!(
+                "whisper-cli mislukt: {stderr}"
+            )));
+        }
+
+        let raw_content = fs::read_to_string(&raw_json_path).map_err(|e| {
+            let _ = fs::remove_file(&raw_json_path);
+            KeryxError::Validation(format!(
+                "whisper-cli heeft geen JSON-uitvoer geschreven ({}): {e}",
+                raw_json_path.display()
+            ))
+        })?;
+        let _ = fs::remove_file(&raw_json_path);
+
+        let transcript = Self::parse_transcript_json(&raw_content)?;
+        if transcript.segments.is_empty() {
+            return Err(KeryxError::Validation(
+                "whisper-cli transcript bevat 0 segmenten".to_string(),
+            ));
+        }
+
+        let tmp_archive = archive_dir.join(format!("{video_id}_transcript.tmp.json"));
+        let final_archive = archive_dir.join(format!("{video_id}_transcript.json"));
+        let normalized_json = serde_json::to_string_pretty(&transcript)?;
+        fs::write(&tmp_archive, normalized_json)?;
+        fs::rename(&tmp_archive, &final_archive)?;
+
+        Ok(WhisperArchiveReport {
+            transcript,
+            archived_json_path: final_archive,
+        })
+    }
+
     /// Deserializes a Whisper or WhisperX JSON transcript string, normalizing omitted segment IDs and word timestamps.
     pub fn parse_transcript_json(json_str: &str) -> Result<WhisperTranscript, KeryxError> {
         let mut transcript: WhisperTranscript = serde_json::from_str(json_str)?;
@@ -133,7 +244,7 @@ impl WhisperTranscriptService {
     }
 
     /// Applies phonetic Whisper replacement dictionary.
-    fn apply_corrections(text: &str, corrections: &HashMap<String, String>) -> String {
+    fn apply_corrections(text: &str, corrections: &BTreeMap<String, String>) -> String {
         let mut corrected = text.to_string();
         for (incorrect, correct) in corrections {
             corrected = corrected.replace(incorrect, correct);
@@ -143,7 +254,14 @@ impl WhisperTranscriptService {
 }
 
 impl WhisperServiceTrait for WhisperTranscriptService {
-    fn transcribe(&self, _audio_path: &Path) -> Result<WhisperTranscript, KeryxError> {
+    fn transcribe(&self, audio_path: &Path) -> Result<WhisperTranscript, KeryxError> {
+        if audio_path.is_file() {
+            if let Ok(content) = fs::read_to_string(audio_path) {
+                if let Ok(parsed) = Self::parse_transcript_json(&content) {
+                    return Ok(parsed);
+                }
+            }
+        }
         Ok(WhisperTranscript {
             language: "nl".to_string(),
             segments: Vec::new(),
@@ -156,24 +274,20 @@ impl WhisperServiceTrait for WhisperTranscriptService {
         start_sec: f64,
         end_sec: f64,
         max_chars_per_line: usize,
-        corrections: &HashMap<String, String>,
+        corrections: &BTreeMap<String, String>,
     ) -> Result<String, KeryxError> {
         let mut srt_blocks = Vec::new();
         let mut block_index: usize = 0;
 
         for seg in &transcript.segments {
-            // Check if segment overlaps window
             if seg.end < start_sec || seg.start > end_sec {
                 continue;
             }
-
-            // Calculate relative timestamps clamped to window
             let rel_start = (seg.start - start_sec).max(0.0);
             let rel_end = (seg.end - start_sec).max(rel_start);
 
             let corrected_text = Self::apply_corrections(&seg.text, corrections);
             let wrapped_lines = Self::wrap_line(&corrected_text, max_chars_per_line);
-
             if wrapped_lines.is_empty() {
                 continue;
             }
@@ -184,14 +298,12 @@ impl WhisperServiceTrait for WhisperTranscriptService {
                 Self::format_srt_timestamp(rel_start),
                 Self::format_srt_timestamp(rel_end)
             );
-
-            let block = format!(
+            srt_blocks.push(format!(
                 "{}\n{}\n{}",
                 block_index,
                 time_str,
                 wrapped_lines.join("\n")
-            );
-            srt_blocks.push(block);
+            ));
         }
 
         Ok(srt_blocks.join("\n\n"))

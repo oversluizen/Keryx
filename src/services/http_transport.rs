@@ -6,7 +6,9 @@
 
 use crate::error::KeryxError;
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -41,6 +43,8 @@ pub enum HttpBody {
     Form(Vec<(String, String)>),
     /// `application/json` document.
     Json(serde_json::Value),
+    /// Raw binary payload (e.g. `multipart/form-data` audio upload for `whisper-server`).
+    Bytes(Vec<u8>),
     /// A byte range of a local file (resumable uploads).
     FileRange {
         /// Source file.
@@ -129,6 +133,7 @@ impl fmt::Debug for HttpBody {
                 write!(f, "form(keys={keys:?}, values=<redacted>)")
             }
             HttpBody::Json(v) => write!(f, "json({v})"),
+            HttpBody::Bytes(b) => write!(f, "bytes(len={})", b.len()),
             HttpBody::FileRange {
                 path,
                 offset,
@@ -209,11 +214,13 @@ pub trait HttpTransport: Send + Sync {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, KeryxError>;
 }
 
-/// Production transport backed by `ureq` with rustls.
+/// Production transport backed by `ureq` with rustls on native targets.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct UreqTransport {
     agent: ureq::Agent,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl UreqTransport {
     /// Creates a transport with a global request timeout.
     pub fn new(timeout: Duration) -> Self {
@@ -238,6 +245,7 @@ impl UreqTransport {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HttpTransport for UreqTransport {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, KeryxError> {
         let mut req = self.agent.request(request.method.as_str(), &request.url);
@@ -255,6 +263,7 @@ impl HttpTransport for UreqTransport {
                 req.send_form(&pairs)
             }
             HttpBody::Json(v) => req.send_json(v.clone()),
+            HttpBody::Bytes(b) => req.send_bytes(b),
             HttpBody::FileRange {
                 path,
                 offset,
@@ -275,5 +284,30 @@ impl HttpTransport for UreqTransport {
                 t.kind()
             ))),
         }
+    }
+}
+
+/// WebAssembly (`wasm32-unknown-unknown`) HTTP transport adapter (`REQ-KRX-047-04`).
+#[cfg(target_arch = "wasm32")]
+pub struct UreqTransport {
+    _timeout: Duration,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl UreqTransport {
+    /// Creates a transport with a configured request timeout on `wasm32`.
+    pub fn new(timeout: Duration) -> Self {
+        Self { _timeout: timeout }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl HttpTransport for UreqTransport {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, KeryxError> {
+        Err(KeryxError::YouTube(format!(
+            "WASM browser transport vereist fetch/XHR bridge voor {} {}",
+            request.method.as_str(),
+            request.url
+        )))
     }
 }

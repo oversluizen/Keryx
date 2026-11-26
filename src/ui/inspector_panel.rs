@@ -6,6 +6,7 @@
 
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
+use crate::ui::studio_ux_controls::render_step4_schedule_controls;
 use crate::ui::theme::StudioThemeTokens;
 use egui::{CornerRadius, Ui};
 use egui_macview::{
@@ -52,7 +53,7 @@ pub fn render_inspector_panel(
         .max_height(avail_rect.height())
         .max_width(avail_rect.width())
         .show(ui, |scroll_ui| {
-            scroll_ui.add_space(tokens.panel_padding);
+            tokens.panel_gap(scroll_ui);
             MacStackView::vertical()
                 .theme(theme)
                 .show_separators(true)
@@ -63,7 +64,7 @@ pub fn render_inspector_panel(
                                 .strong()
                                 .color(theme.label()),
                         );
-                        s_ui.add_space(tokens.row_spacing);
+                        tokens.row_gap(s_ui);
 
                         MacForm::new("inspector_gates_form")
                             .theme(theme)
@@ -101,7 +102,7 @@ pub fn render_inspector_panel(
                                 .strong()
                                 .color(theme.label()),
                         );
-                        s_ui.add_space(tokens.row_spacing);
+                        tokens.row_gap(s_ui);
 
                         MacCard::new().theme(theme).show_content(s_ui, |c_ui, _st| {
                             c_ui.label(
@@ -117,7 +118,7 @@ pub fn render_inspector_panel(
                                 .strong()
                                 .color(theme.label()),
                         );
-                        s_ui.add_space(tokens.row_spacing);
+                        tokens.row_gap(s_ui);
 
                         let undo_btn = MacButtonCell::new("Herstel vorige stap (Undo)")
                             .enabled(params.can_undo)
@@ -126,7 +127,7 @@ pub fn render_inspector_panel(
                             *do_undo = true;
                         }
 
-                        s_ui.add_space(tokens.row_spacing);
+                        tokens.row_gap(s_ui);
 
                         let redo_btn = MacButtonCell::new("Opnieuw uitvoeren (Redo)")
                             .enabled(params.can_redo)
@@ -136,7 +137,7 @@ pub fn render_inspector_panel(
                         }
                     });
                 });
-            scroll_ui.add_space(tokens.panel_padding);
+            tokens.panel_gap(scroll_ui);
         });
 }
 
@@ -152,7 +153,7 @@ pub(crate) fn render_podcast_rss_section(
             .strong()
             .color(theme.label()),
     );
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
     ui.label(
         egui::RichText::new("Publieke RSS 2.0 Feed URL (podcast.xml):")
             .color(theme.secondary_label()),
@@ -163,7 +164,7 @@ pub(crate) fn render_podcast_rss_section(
         .theme(theme)
         .show(ui);
 
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
     ui.label(
         egui::RichText::new("Cloudflare R2 / S3 Opslag Bucket:").color(theme.secondary_label()),
     );
@@ -173,7 +174,7 @@ pub(crate) fn render_podcast_rss_section(
         .theme(theme)
         .show(ui);
 
-    ui.add_space(tokens.panel_padding);
+    tokens.panel_gap(ui);
     MacCard::new().theme(theme).show_content(ui, |card_ui, _| {
         let items = [
             (
@@ -191,7 +192,7 @@ pub(crate) fn render_podcast_rss_section(
         ];
         for (idx, (flag, text)) in items.into_iter().enumerate() {
             if idx > 0 {
-                card_ui.add_space(tokens.row_spacing);
+                tokens.row_gap(card_ui);
             }
             card_ui.horizontal(|row| {
                 row.add(MacToggle::new(flag).theme(theme));
@@ -200,7 +201,7 @@ pub(crate) fn render_podcast_rss_section(
         }
     });
 
-    ui.add_space(tokens.panel_padding);
+    tokens.panel_gap(ui);
     let pod_label = if step.podcast_published {
         "Podcast MP3 & RSS Feed Gepubliceerd"
     } else {
@@ -230,27 +231,27 @@ pub(crate) fn render_socials_and_schedule_section(
             .strong()
             .color(theme.label()),
     );
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
 
     MacCard::new().theme(theme).show_content(ui, |card_ui, _| {
         card_ui.horizontal(|row| {
             row.add(MacToggle::new(&mut step.publish_yt_shorts).theme(theme));
             row.label(egui::RichText::new("YouTube Shorts").color(theme.label()));
-            row.add_space(tokens.panel_padding);
+            tokens.panel_gap(row);
             row.add(MacToggle::new(&mut step.publish_ig_reels).theme(theme));
             row.label(egui::RichText::new("Instagram Reels").color(theme.label()));
         });
-        card_ui.add_space(tokens.row_spacing);
+        tokens.row_gap(card_ui);
         card_ui.horizontal(|row| {
             row.add(MacToggle::new(&mut step.publish_fb_reels).theme(theme));
             row.label(egui::RichText::new("Facebook Reels").color(theme.label()));
-            row.add_space(tokens.panel_padding);
+            tokens.panel_gap(row);
             row.add(MacToggle::new(&mut step.publish_tiktok).theme(theme));
             row.label(egui::RichText::new("TikTok").color(theme.label()));
         });
     });
 
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
     let sched_modes = ["Direct publiceren", "Inplannen", "Concept / Verborgen"];
     let mut cur_sched = step.schedule_mode_idx;
     MacSegmentedControl::new(&sched_modes, cur_sched)
@@ -261,15 +262,11 @@ pub(crate) fn render_socials_and_schedule_section(
     step.schedule_mode_idx = cur_sched;
 
     if step.schedule_mode_idx == 1 {
-        ui.add_space(tokens.row_spacing);
-        MacInputCell::new("schedule_iso_input", &mut step.scheduled_iso8601)
-            .placeholder("2026-11-02T19:00:00Z")
-            .width(tokens.short_preview_width * 2.0)
-            .theme(theme)
-            .show(ui);
+        tokens.row_gap(ui);
+        render_step4_schedule_controls(step, ui, theme, tokens);
     }
 
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
     let wa_label = if step.whatsapp_share_copied {
         "WhatsApp / Gemeente-app Deeltekst Gekopieerd"
     } else {
@@ -286,23 +283,32 @@ pub(crate) fn render_socials_and_schedule_section(
         let _ = step.copy_whatsapp_share_text_to_ctx(ui.ctx());
     }
 
-    ui.add_space(tokens.panel_padding);
-    let gate3_label = if step.gate3_approved {
-        "Controle 3: 9:16 Preview & Metadata Goedgekeurd (Gereed voor Render-fase)"
-    } else if step.can_approve_gate3() {
-        "Keur Controle 3 Goed (Bevestig 9:16 Preview & Metadata)"
-    } else {
-        "Controle 3 Vergrendeld (Vereist 9:16 Preview-frame & Duur 30-90s)"
-    };
-    if ui
-        .add(
-            MacButtonCell::new(gate3_label)
-                .enabled(step.can_approve_gate3())
-                .selected(step.gate3_approved)
-                .theme(theme),
-        )
-        .clicked()
-    {
-        let _ = step.approve_gate3();
-    }
+    tokens.panel_gap(ui);
+    ui.horizontal(|gate_row| {
+        let gate3_label = if step.gate3_approved {
+            "Controle 3: 9:16 Preview & Metadata Goedgekeurd"
+        } else if step.can_approve_gate3() {
+            "Keur Controle 3 Goed (Bevestig 9:16 Preview & Metadata)"
+        } else {
+            "Controle 3 Vergrendeld (Vereist 9:16 Preview-frame & Duur 30-90s)"
+        };
+        if gate_row
+            .add(
+                MacButtonCell::new(gate3_label)
+                    .enabled(step.can_approve_gate3())
+                    .selected(step.gate3_approved)
+                    .theme(theme),
+            )
+            .clicked()
+        {
+            let _ = step.approve_gate3();
+        }
+        let render_btn = MacButtonCell::new("Render 9:16 Short (.mp4 + .srt)")
+            .enabled(step.gate3_approved && !step.is_rendering_short)
+            .selected(step.rendered_short_mp4_path.is_some())
+            .theme(theme);
+        if gate_row.add(render_btn).clicked() {
+            step.pending_render_short = true;
+        }
+    });
 }

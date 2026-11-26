@@ -1,0 +1,65 @@
+name: Deploy Keryx Studio WebAssembly to GitHub Pages
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Keryx repository
+        uses: actions/checkout@v4
+        with:
+          path: Keryx
+
+      - name: Checkout sibling egui-macview repository
+        uses: actions/checkout@v4
+        with:
+          repository: oversluizen/egui-macview
+          path: egui-macview
+
+      - name: Checkout sibling vitrea repository
+        uses: actions/checkout@v4
+        with:
+          repository: oversluizen/vitrea
+          path: vitrea
+
+      - name: Install Rust toolchain with wasm32-unknown-unknown target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install Trunk WASM bundler
+        uses: jetli/trunk-action@v0.4.0
+        with:
+          version: "v0.21.4"
+
+      - name: Build Keryx WebAssembly bundle
+        working-directory: Keryx
+        run: trunk build --release --public-url ./
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./Keryx/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

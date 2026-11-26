@@ -8,7 +8,7 @@ use crate::error::KeryxError;
 use crate::services::{WhisperTranscript, WhisperTranscriptService};
 use crate::storage::KeryxRepository;
 use rusqlite::Connection;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -189,7 +189,7 @@ impl CatalogLoader {
             entries = repo.list_video_catalog_entries()?;
         }
 
-        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut seen_ids: BTreeSet<String> = BTreeSet::new();
         for entry in &mut entries {
             seen_ids.insert(entry.video_id.clone());
             seen_ids.insert(entry.video_id.replace('-', "_"));

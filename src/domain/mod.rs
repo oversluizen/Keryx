@@ -1,6 +1,7 @@
 //! Domain logic for audio restoration, metadata, transcripts, and shorts composition.
 
 pub mod audio_zones;
+pub mod calibration_wizard;
 pub mod metadata_builder;
 pub mod redaction;
 pub mod shorts_compositor;
@@ -10,6 +11,7 @@ pub mod transcript_align;
 pub mod video_library;
 
 pub use audio_zones::{AudioZone, AudioZoneDetector, AudioZoneKind};
+pub use calibration_wizard::CalibrationWizardState;
 pub use metadata_builder::{ChapterItem, MetadataBuilder};
 pub use redaction::{RedactionMode, RedactionPlan, RedactionSegment};
 pub use shorts_compositor::ShortsCompositor;

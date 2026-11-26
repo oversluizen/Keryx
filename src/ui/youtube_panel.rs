@@ -10,7 +10,7 @@ use crate::ui::theme::StudioThemeTokens;
 use crate::ui::youtube_hub::YouTubeHub;
 use egui::Ui;
 use egui_macview::{MacButtonCell, MacCard, MacProgressIndicator, MacTheme};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// Bytes per MiB for the download progress label.
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
@@ -24,7 +24,7 @@ impl StepIngestCut {
     /// Returns the number of newly added videos.
     pub fn merge_refreshed_catalog(&mut self, fresh: Vec<VideoCatalogEntry>) -> usize {
         let old = std::mem::take(&mut self.catalog);
-        let mut by_id: HashMap<String, VideoCatalogEntry> = HashMap::with_capacity(old.len());
+        let mut by_id: BTreeMap<String, VideoCatalogEntry> = BTreeMap::new();
         let mut old_order = Vec::with_capacity(old.len());
         for e in old {
             old_order.push(e.video_id.clone());
@@ -89,7 +89,7 @@ pub fn render_youtube_panel(
                     .color(theme.label()),
             );
             card_ui.label(egui::RichText::new(&status).color(theme.secondary_label()));
-            card_ui.add_space(tokens.row_spacing);
+            tokens.row_gap(card_ui);
             card_ui.horizontal(|row| {
                 let idle = !hub.connecting && hub.config.is_some();
                 if hub.login_required {
@@ -121,7 +121,7 @@ pub fn render_youtube_panel(
                 do_update = row.add(update).clicked();
             });
             if let Some(vid) = hub.jobs.downloading.clone() {
-                card_ui.add_space(tokens.row_spacing);
+                tokens.row_gap(card_ui);
                 let mb = hub.jobs.download_bytes / BYTES_PER_MEBIBYTE;
                 let label = format!("{vid}: {mb} MiB");
                 let bar = match hub.jobs.download_fraction {
@@ -134,7 +134,7 @@ pub fn render_youtube_panel(
                     .show(card_ui);
             }
         });
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
     if do_login {
         hub.connect(true);
     } else if do_connect {

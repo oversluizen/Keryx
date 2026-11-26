@@ -1,7 +1,7 @@
 //! Workflow finite state machine enforcing human approval gates.
 
 use crate::error::KeryxError;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Discrete operational states of the Keryx restoration and publishing pipeline.
@@ -48,7 +48,7 @@ pub struct KeryxWorkflow {
     /// Gate 3: Human visual sign-off on 9:16 preview frame and caption text.
     pub gate3_shorts_preview_approved: bool,
     /// Registry of selected shorts and their generated preview image paths.
-    pub selected_shorts: HashMap<String, SelectedShort>,
+    pub selected_shorts: BTreeMap<String, SelectedShort>,
 }
 
 impl Default for KeryxWorkflow {
@@ -65,7 +65,7 @@ impl KeryxWorkflow {
             gate1_cut_and_zones_approved: false,
             gate2_text_and_metadata_approved: false,
             gate3_shorts_preview_approved: false,
-            selected_shorts: HashMap::new(),
+            selected_shorts: BTreeMap::new(),
         }
     }
 

@@ -9,7 +9,9 @@ use crate::domain::{ShortDurationFitness, ShortHighlightCandidate};
 use crate::services::SocialsPublisher;
 use crate::ui::media_preview_worker::{MediaPreviewWorker, Step4PreviewUpdate};
 use crate::ui::step_shorts_studio::StepShortsStudio;
+use crate::ui::studio_ux_controls::{default_scheduled_mac_date, format_mac_date_iso8601};
 use crate::ui::{recv_timeout_arc, try_recv_arc, RgbaFrameBuffer};
+use egui_macview::MacDate;
 use std::path::Path;
 use std::time::Duration;
 
@@ -42,6 +44,10 @@ pub struct ShortHighlightSlot {
     pub camera_crop_x_pct: f32,
     /// Human Controle 3 approval state for this highlight.
     pub gate3_approved: bool,
+    /// Per-slot publication schedule mode (`0 = Direct`, `1 = Inplannen`, `2 = Concept`) (`REQ-KRX-041-01`).
+    pub schedule_mode_idx: usize,
+    /// Per-slot structured publication date/time bound to `MacDatePicker` (`REQ-KRX-041-01`).
+    pub scheduled_date: MacDate,
 }
 
 impl ShortHighlightSlot {
@@ -63,6 +69,8 @@ impl ShortHighlightSlot {
                     .to_string(),
             camera_crop_x_pct: crop_x_pct,
             gate3_approved: false,
+            schedule_mode_idx: 0,
+            scheduled_date: default_scheduled_mac_date(),
         }
     }
 
@@ -82,6 +90,8 @@ impl ShortHighlightSlot {
             preview_status_nl: "Druk op 'Genereer Preview-frame' voor 9:16 weergave".to_string(),
             camera_crop_x_pct: crop_x_pct,
             gate3_approved: false,
+            schedule_mode_idx: 0,
+            scheduled_date: default_scheduled_mac_date(),
         }
     }
 }
@@ -110,6 +120,9 @@ impl StepShortsStudio {
         self.preview_rx = None;
         self.is_generating_preview = false;
         self.gate3_approved = false;
+        self.rendered_short_mp4_path = None;
+        self.rendered_short_srt_path = None;
+        self.uploaded_youtube_short_id = None;
     }
 
     /// Saves the current top-level `StepShortsStudio` fields into the active highlight slot if present.
@@ -127,6 +140,8 @@ impl StepShortsStudio {
             slot.preview_status_nl = self.preview_status_nl.clone();
             slot.camera_crop_x_pct = self.camera_crop_x_pct;
             slot.gate3_approved = self.gate3_approved;
+            slot.schedule_mode_idx = self.schedule_mode_idx;
+            slot.scheduled_date = self.scheduled_date;
         }
     }
 
@@ -158,6 +173,9 @@ impl StepShortsStudio {
             self.preview_status_nl = slot.preview_status_nl;
             self.camera_crop_x_pct = slot.camera_crop_x_pct;
             self.gate3_approved = slot.gate3_approved;
+            self.schedule_mode_idx = slot.schedule_mode_idx;
+            self.scheduled_date = slot.scheduled_date;
+            self.scheduled_iso8601 = format_mac_date_iso8601(slot.scheduled_date);
         }
     }
 
@@ -193,6 +211,9 @@ impl StepShortsStudio {
             self.srt_lines = slot.srt_lines;
             self.caption = slot.caption;
             self.camera_crop_x_pct = slot.camera_crop_x_pct;
+            self.schedule_mode_idx = slot.schedule_mode_idx;
+            self.scheduled_date = slot.scheduled_date;
+            self.scheduled_iso8601 = format_mac_date_iso8601(slot.scheduled_date);
         }
         let _ = self.generate_midpoint_preview_frame();
     }

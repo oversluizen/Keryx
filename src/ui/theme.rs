@@ -143,6 +143,23 @@ pub fn generate_sample_sermon_waveform() -> Vec<f32> {
     bars
 }
 
+impl StudioThemeTokens {
+    /// Applies standard vertical row spacing (`row_spacing`) to `ui`.
+    pub fn row_gap(&self, ui: &mut egui::Ui) {
+        ui.add_space(self.row_spacing);
+    }
+
+    /// Applies standard outer panel spacing (`panel_padding`) to `ui`.
+    pub fn panel_gap(&self, ui: &mut egui::Ui) {
+        ui.add_space(self.panel_padding);
+    }
+
+    /// Applies leading menu bar spacing (`menu_bar_spacing`) to `ui`.
+    pub fn menu_bar_leading_gap(&self, ui: &mut egui::Ui) {
+        ui.add_space(self.menu_bar_spacing);
+    }
+}
+
 impl Default for StudioThemeTokens {
     fn default() -> Self {
         Self {

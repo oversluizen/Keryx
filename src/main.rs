@@ -1,14 +1,27 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::dbg_macro,
+    clippy::iter_over_hash_type
+)]
 //! Keryx Desktop Studio binary entrypoint.
 //!
 //! Normative References:
 //! - SPEC-001 `TC-KRX-018` .. `TC-KRX-022`
 //! - GL-1015 (Windows GUI Subsystem Invariant, Zero Magic Numbers)
 
+#[cfg(not(target_arch = "wasm32"))]
 use egui_macview::setup_symbols_font;
 use egui_macview::theme::MacAppearance;
-use keryx::ui::{StudioApp, StudioThemeTokens};
+use keryx::ui::StudioApp;
+#[cfg(not(target_arch = "wasm32"))]
+use keryx::ui::StudioThemeTokens;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn setup_system_or_custom_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
@@ -51,6 +64,7 @@ fn setup_system_or_custom_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let tokens = StudioThemeTokens::default();
 
@@ -74,4 +88,38 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast;
+
+    let web_options = eframe::WebOptions::default();
+    wasm_bindgen_futures::spawn_local(async {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Some(document) = window.document() else {
+            return;
+        };
+        let Some(element) = document.get_element_by_id("keryx_canvas") else {
+            return;
+        };
+        let Ok(canvas) = element.dyn_into::<web_sys::HtmlCanvasElement>() else {
+            return;
+        };
+        let _ = eframe::WebRunner::new()
+            .start(
+                canvas,
+                web_options,
+                Box::new(|cc| {
+                    let mut fonts = egui::FontDefinitions::default();
+                    egui_macview::setup_macview_fonts(&mut fonts);
+                    cc.egui_ctx.set_fonts(fonts);
+                    let app = StudioApp::new(MacAppearance::Anthracite);
+                    Ok(Box::new(app))
+                }),
+            )
+            .await;
+    });
 }

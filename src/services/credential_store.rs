@@ -1,4 +1,5 @@
 //! Secret storage for the YouTube OAuth credential (`TC-KRX-034`).
+#![allow(unsafe_code)]
 //!
 //! [`WindowsCredentialStore`] reads and writes Windows Credential Manager entries exactly the way
 //! Python `keyring` (`WinVaultKeyring`) does, so Keryx reuses the token that the old SermonProcessor

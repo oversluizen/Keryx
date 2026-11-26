@@ -70,7 +70,8 @@ impl ServiceStatusReport {
 
 /// Checks that `binary -version` runs successfully (no console window on Windows).
 pub fn probe_ffmpeg(binary: &str) -> ServiceState {
-    let mut cmd = Command::new(binary);
+    let resolved = crate::services::ProcessFfmpegRunner::resolve_media_binary(std::path::Path::new(binary));
+    let mut cmd = Command::new(resolved);
     cmd.arg("-version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

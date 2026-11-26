@@ -81,6 +81,16 @@ pub struct WhisperConfig {
     pub word_timestamps: bool,
     /// Beam search size for decoding.
     pub beam_size: u32,
+    /// Local `whisper-server` HTTP endpoint URL for Optie A browser/desktop inference (`http://127.0.0.1:8080`).
+    #[serde(default = "WhisperConfig::default_server_endpoint_url")]
+    pub server_endpoint_url: String,
+}
+
+impl WhisperConfig {
+    /// Default local `whisper-server` endpoint (`http://127.0.0.1:8080`).
+    pub fn default_server_endpoint_url() -> String {
+        "http://127.0.0.1:8080".to_string()
+    }
 }
 
 /// Local Ollama LLM integration settings.
@@ -117,6 +127,36 @@ pub struct AudioRestorationConfig {
     pub closed_mic_zone_preset: ClosedMicPresetConfig,
     /// Processing preset for open hall microphone (Zone B).
     pub open_mic_zone_preset: OpenMicPresetConfig,
+}
+
+impl Default for AudioRestorationConfig {
+    fn default() -> Self {
+        Self {
+            window_seconds: 1.0,
+            zone_jump_threshold_db: 10.0,
+            min_zone_duration_seconds: 3.0,
+            target_lufs: -13.0,
+            true_peak_ceiling_dbfs: -1.0,
+            crossfade_duration_seconds: 0.4,
+            closed_mic_zone_preset: ClosedMicPresetConfig {
+                highpass_hz: 100.0,
+                lowpass_hz: 8000.0,
+                eq_mud_cut_hz: 280.0,
+                eq_mud_cut_db: -4.0,
+                eq_presence_hz: 3200.0,
+                eq_presence_db: 3.0,
+                afftdn_nr_db: 12.0,
+                dfn_atten_limit_db: 12.0,
+                wet_dry_mix_ratio: 0.65,
+            },
+            open_mic_zone_preset: OpenMicPresetConfig {
+                highpass_hz: 80.0,
+                afftdn_nr_db: 8.0,
+                dfn_atten_limit_db: 18.0,
+                wet_dry_mix_ratio: 0.85,
+            },
+        }
+    }
 }
 
 /// DSP chain parameters for closed pulpit microphone.
@@ -290,58 +330,6 @@ impl KeryxConfig {
 
 /// Time unit conversions provider eliminating magic numbers in pipeline services.
 pub struct TimeScales;
-
-impl TimeScales {
-    /// Number of seconds in a minute.
-    pub fn seconds_per_minute() -> u64 {
-        60
-    }
-
-    /// Number of minutes in an hour.
-    pub fn minutes_per_hour() -> u64 {
-        60
-    }
-
-    /// Number of milliseconds in a second.
-    pub fn millis_per_second() -> u64 {
-        1000
-    }
-
-    /// Percentage divisor (`100.0`).
-    pub fn percent_divisor() -> f32 {
-        100.0
-    }
-
-    /// Minimum normalized waveform bar height (`0.05`).
-    pub fn waveform_min_bar() -> f32 {
-        0.05
-    }
-
-    /// Maximum normalized waveform bar height (`0.95`).
-    pub fn waveform_max_bar() -> f32 {
-        0.95
-    }
-
-    /// Default number of bars in the timeline scrubber waveform (`64`).
-    pub fn waveform_default_bars() -> usize {
-        64
-    }
-
-    /// Low-rate mono PCM sample rate in Hz for fast audio waveform extraction (`100`).
-    pub fn waveform_sample_rate_hz() -> u32 {
-        100
-    }
-
-    /// Maximum allowed duration difference in seconds between a fast sermon WAV and a video (`2.0`).
-    pub fn waveform_duration_tolerance_sec() -> f64 {
-        2.0
-    }
-
-    /// Maximum number of Short highlights per sermon in Step 4 (`3`).
-    pub fn max_short_highlights() -> usize {
-        3
-    }
-}
 
 impl YouTubeOAuthConfig {
     /// Verifies that all three required YouTube scopes are configured.

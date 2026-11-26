@@ -111,13 +111,14 @@ impl TextVideoLinker {
         redactions: &[RedactionSegment],
         max_chars_per_line: usize,
     ) -> Result<TextDrivenSelection, KeryxError> {
-        if selected_indices.is_empty() {
+        let (Some(&first_idx), Some(&last_idx)) = (
+            selected_indices.iter().next(),
+            selected_indices.iter().next_back(),
+        ) else {
             return Err(KeryxError::Validation(
                 "Selecteer ten minste één zin in de preektekst".to_string(),
             ));
-        }
-        let first_idx = *selected_indices.iter().next().unwrap();
-        let last_idx = *selected_indices.iter().next_back().unwrap();
+        };
         if last_idx >= transcript.segments.len() {
             return Err(KeryxError::Validation(format!(
                 "Transcript-index {last_idx} valt buiten bereik ({})",
@@ -167,20 +168,16 @@ impl TextVideoLinker {
                     segments: span.to_vec(),
                 };
                 let redacted_tx = outer_plan.redact_transcript(&sub_tx);
-                if redacted_tx.segments.is_empty() {
+                let (Some(first_seg), Some(last_seg)) =
+                    (redacted_tx.segments.first(), redacted_tx.segments.last())
+                else {
                     return Err(KeryxError::Validation(
                         "Het geselecteerde fragment bevat na censuur geen gesproken tekst meer"
                             .to_string(),
                     ));
-                }
-                let s_sec = redacted_tx.segments.first().unwrap().start.max(raw_start);
-                let e_sec = redacted_tx
-                    .segments
-                    .last()
-                    .unwrap()
-                    .end
-                    .min(raw_end)
-                    .max(s_sec);
+                };
+                let s_sec = first_seg.start.max(raw_start);
+                let e_sec = last_seg.end.min(raw_end).max(s_sec);
                 let inner_reds: Vec<RedactionSegment> = clamped_reds
                     .into_iter()
                     .filter(|r| r.end_sec > s_sec && r.start_sec < e_sec)

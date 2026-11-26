@@ -18,8 +18,14 @@ pub enum KeryxError {
     Json(#[from] serde_json::Error),
 
     /// SQLite database query, transaction, or migration failure.
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("Database error: {0}")]
     Database(#[from] rusqlite::Error),
+
+    /// SQLite database query, transaction, or migration failure (WebAssembly target).
+    #[cfg(target_arch = "wasm32")]
+    #[error("Database error: {0}")]
+    Database(String),
 
     /// Invariant or schema validation violation.
     #[error("Validation error: {0}")]

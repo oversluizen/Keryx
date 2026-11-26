@@ -182,7 +182,6 @@ impl KeryxRepository {
     }
 
     /// Inserts a short clip record into `sermon_shorts`.
-    #[allow(clippy::too_many_arguments)]
     pub fn insert_short(
         &self,
         sermon_id: i64,

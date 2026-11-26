@@ -2,7 +2,7 @@
 
 use crate::error::KeryxError;
 use crate::services::media_inspector::{MediaInspector, MediaProbeMetadata};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 /// Single loudness measurement point in time.
@@ -40,7 +40,6 @@ pub trait FfmpegServiceTrait: Send + Sync {
     ) -> Result<(), KeryxError>;
 
     /// Renders a finalized vertical 9:16 Short MP4 video.
-    #[allow(clippy::too_many_arguments)]
     fn render_short(
         &self,
         input_video: &Path,
@@ -142,7 +141,6 @@ impl ProcessFfmpegRunner {
     }
 
     /// Constructs CLI arguments for rendering a full vertical 9:16 Short MP4 video.
-    #[allow(clippy::too_many_arguments)]
     pub fn build_short_render_args(
         input_video: &Path,
         filter_complex: &str,
@@ -236,7 +234,6 @@ impl FfmpegServiceTrait for ProcessFfmpegRunner {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_short(
         &self,
         _input_video: &Path,
@@ -252,6 +249,37 @@ impl FfmpegServiceTrait for ProcessFfmpegRunner {
 }
 
 impl ProcessFfmpegRunner {
+    /// Resolves a bare binary name (e.g. `ffmpeg` or `ffprobe`) across `PATH`, sanitizing stray quotes in Windows `PATH` entries.
+    pub fn resolve_media_binary(bin: &Path) -> PathBuf {
+        if bin.is_absolute() || bin.components().count() > 1 {
+            return bin.to_path_buf();
+        }
+        let Some(name) = bin.file_name().and_then(|s| s.to_str()) else {
+            return bin.to_path_buf();
+        };
+        let exe_name = if name.to_ascii_lowercase().ends_with(".exe") {
+            name.to_string()
+        } else {
+            format!("{name}.exe")
+        };
+        if let Some(path_os) = std::env::var_os("PATH") {
+            let path_lossy = path_os.to_string_lossy();
+            for raw_entry in path_lossy.split(';') {
+                let clean = raw_entry.trim().trim_matches('"');
+                if clean.is_empty() {
+                    continue;
+                }
+                let dir = Path::new(clean);
+                for cand in [dir.join(&exe_name), dir.join(name)] {
+                    if cand.is_file() {
+                        return cand;
+                    }
+                }
+            }
+        }
+        bin.to_path_buf()
+    }
+
     /// Executes an external media binary (`ffmpeg` or `ffprobe`) with `Stdio::null()` and `CREATE_NO_WINDOW` on Windows.
     pub fn run_checked_media_command(
         bin: &Path,
@@ -265,7 +293,8 @@ impl ProcessFfmpegRunner {
                 input_file.display()
             )));
         }
-        let mut cmd = Command::new(bin);
+        let resolved_bin = Self::resolve_media_binary(bin);
+        let mut cmd = Command::new(&resolved_bin);
         cmd.stdin(Stdio::null()).args(args);
         #[cfg(windows)]
         {

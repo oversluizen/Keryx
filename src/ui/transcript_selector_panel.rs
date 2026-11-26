@@ -29,7 +29,7 @@ pub fn render_transcript_selector_section(
         .strong()
         .color(theme.label()),
     );
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
 
     ui.horizontal(|bar_ui| {
         MacSearchField::new(&mut step.transcript_search_query)
@@ -39,7 +39,7 @@ pub fn render_transcript_selector_section(
             .theme(theme)
             .show(bar_ui);
 
-        bar_ui.add_space(tokens.row_spacing);
+        tokens.row_gap(bar_ui);
 
         let sync_btn = MacButtonCell::new("Spring naar Playhead-zin").theme(theme);
         if bar_ui.add(sync_btn).clicked() {
@@ -47,7 +47,7 @@ pub fn render_transcript_selector_section(
         }
     });
 
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
 
     if step.transcript.segments.is_empty() {
         let empty_msg = format!(
@@ -120,7 +120,7 @@ pub fn render_transcript_selector_section(
         step.select_transcript_segments(seg_indices);
     }
 
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
 
     render_selection_summary_and_actions(step, ui, theme, tokens);
 }
@@ -184,7 +184,7 @@ fn render_selection_summary_and_actions(
             }
         });
 
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
 
     let has_sel = resolved_res.is_ok();
     ui.horizontal(|btn_ui| {
@@ -260,7 +260,7 @@ pub fn render_srt_and_tags_section(
         }
     });
 
-    ui.add_space(tokens.panel_padding);
+    tokens.panel_gap(ui);
     let platforms = ["YouTube Shorts Tags", "Reels & TikTok #Hashtags"];
     let mut cur_plat = step.selected_platform;
     MacSegmentedControl::new(&platforms, cur_plat)
@@ -269,7 +269,7 @@ pub fn render_srt_and_tags_section(
             cur_plat = idx;
         });
     step.selected_platform = cur_plat;
-    ui.add_space(tokens.row_spacing);
+    tokens.row_gap(ui);
 
     if step.selected_platform == 0 {
         MacTokenField::new(
@@ -289,5 +289,41 @@ pub fn render_srt_and_tags_section(
         .placeholder("Voeg #hashtag toe...")
         .theme(theme)
         .show(ui);
+    }
+}
+
+impl StepIngestCut {
+    /// Validates internal state invariants of Step 1 (`GL-1015 Regel 12`, `REQ-KRX-GRD-03`).
+    pub fn validate_invariants(&self) -> Result<(), String> {
+        if !self.in_point_sec.is_finite()
+            || !self.out_point_sec.is_finite()
+            || !self.duration_sec.is_finite()
+            || self.in_point_sec < 0.0
+            || self.out_point_sec <= self.in_point_sec
+            || self.duration_sec < self.out_point_sec
+        {
+            return Err(format!(
+                "StepIngestCut invalid bounds: in={} out={} dur={}",
+                self.in_point_sec, self.out_point_sec, self.duration_sec
+            ));
+        }
+        let seg_len = self.transcript.segments.len();
+        if self.selected_transcript_segments.iter().any(|&i| i >= seg_len) {
+            return Err("StepIngestCut selected_transcript_segments out of bounds".to_string());
+        }
+        if !self.redactions.is_empty() {
+            self.build_redaction_plan().map_err(|e| e.to_string())?;
+        }
+        if !self.player_volume.is_finite()
+            || !(0.0..=1.0).contains(&self.player_volume)
+            || !self.player_rate.is_finite()
+            || !(0.5..=2.0).contains(&self.player_rate)
+        {
+            return Err(format!(
+                "StepIngestCut invalid player parameters: volume={} rate={}",
+                self.player_volume, self.player_rate
+            ));
+        }
+        Ok(())
     }
 }

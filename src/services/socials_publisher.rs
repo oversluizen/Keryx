@@ -8,6 +8,7 @@
 //! - **WhatsApp / Gemeente-app** 1-click announcement share text builder.
 
 use crate::error::KeryxError;
+use crate::services::{HttpMethod, HttpRequest, HttpTransport};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -251,5 +252,101 @@ impl SocialsPublisher {
             post.sermon_youtube_url.trim(),
             church_website.trim()
         )
+    }
+
+    /// Enforces Controle 3 (`gate3_approved`) and executes the 2-step Meta Graph API Instagram Reels publication (`REQ-KRX-045-03`).
+    pub fn publish_instagram_reel(
+        transport: &dyn HttpTransport,
+        api_base_url: &str,
+        ig_user_id: &str,
+        access_token: &str,
+        post: &ShortSocialPost,
+        gate3_approved: bool,
+    ) -> Result<String, KeryxError> {
+        if !gate3_approved {
+            return Err(KeryxError::GateNotApproved {
+                gate: "Controle 3 (9:16 Preview & Socials)".to_string(),
+                details: "Controle 3 moet eerst zijn goedgekeurd vóór Instagram Reels publicatie"
+                    .to_string(),
+            });
+        }
+        let container_payload = Self::build_instagram_reels_payload(post, ig_user_id)?;
+        let base = api_base_url.trim_end_matches('/');
+        let create_url = format!("{base}/{ig_user_id}/media");
+        let create_req = HttpRequest::json(HttpMethod::Post, create_url, container_payload)
+            .with_bearer(access_token);
+        let create_resp = transport.send(&create_req)?;
+        if !create_resp.is_success() {
+            return Err(KeryxError::Validation(format!(
+                "Instagram Reels container-aanmaak mislukt (HTTP {})",
+                create_resp.status
+            )));
+        }
+        let create_json = create_resp.json_value()?;
+        let Some(creation_id) = create_json.get("id").and_then(|v| v.as_str()) else {
+            return Err(KeryxError::Validation(
+                "Instagram Reels antwoord mist container 'id'".to_string(),
+            ));
+        };
+
+        let publish_url = format!("{base}/{ig_user_id}/media_publish");
+        let publish_req = HttpRequest::json(
+            HttpMethod::Post,
+            publish_url,
+            json!({ "creation_id": creation_id }),
+        )
+        .with_bearer(access_token);
+        let publish_resp = transport.send(&publish_req)?;
+        if !publish_resp.is_success() {
+            return Err(KeryxError::Validation(format!(
+                "Instagram Reels media_publish mislukt (HTTP {})",
+                publish_resp.status
+            )));
+        }
+        let pub_json = publish_resp.json_value()?;
+        pub_json
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| {
+                KeryxError::Validation("Instagram Reels media_publish mist 'id'".to_string())
+            })
+    }
+
+    /// Enforces Controle 3 (`gate3_approved`) and executes TikTok Content Posting API v2 publication (`REQ-KRX-045-03`).
+    pub fn publish_tiktok_video(
+        transport: &dyn HttpTransport,
+        api_base_url: &str,
+        access_token: &str,
+        post: &ShortSocialPost,
+        gate3_approved: bool,
+    ) -> Result<String, KeryxError> {
+        if !gate3_approved {
+            return Err(KeryxError::GateNotApproved {
+                gate: "Controle 3 (9:16 Preview & Socials)".to_string(),
+                details: "Controle 3 moet eerst zijn goedgekeurd vóór TikTok publicatie"
+                    .to_string(),
+            });
+        }
+        let payload = Self::build_tiktok_publish_payload(post)?;
+        let base = api_base_url.trim_end_matches('/');
+        let init_url = format!("{base}/v2/post/publish/video/init/");
+        let req = HttpRequest::json(HttpMethod::Post, init_url, payload).with_bearer(access_token);
+        let resp = transport.send(&req)?;
+        if !resp.is_success() {
+            return Err(KeryxError::Validation(format!(
+                "TikTok video/init publicatie mislukt (HTTP {})",
+                resp.status
+            )));
+        }
+        let body_json = resp.json_value()?;
+        body_json
+            .get("data")
+            .and_then(|d| d.get("publish_id"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| {
+                KeryxError::Validation("TikTok antwoord mist 'data.publish_id'".to_string())
+            })
     }
 }

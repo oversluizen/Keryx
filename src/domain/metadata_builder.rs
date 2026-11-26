@@ -2,7 +2,7 @@
 
 use crate::config::ChurchProfile;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 /// Timed chapter marker for YouTube description timeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,7 +84,7 @@ impl MetadataBuilder {
 
     /// Fits tags into YouTube's character budget while eliminating case-insensitive duplicates.
     pub fn fit_tags_to_budget(tags: &[String], max_chars: usize) -> Vec<String> {
-        let mut seen = HashSet::new();
+        let mut seen = BTreeSet::new();
         let mut selected = Vec::new();
         let mut current_total_chars = 0;
 

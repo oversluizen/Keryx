@@ -4,9 +4,7 @@
 //! - SPEC-001 `TC-KRX-018` .. `TC-KRX-022`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, AppKit Invariants)
 
-use crate::config::PathsConfig;
-use crate::domain::ShortHighlightCandidate;
-use crate::error::KeryxError;
+use crate::config::{I18nCatalog, PathsConfig, StudioLocale};
 use crate::services::ServiceStatusReport;
 use crate::ui::inspector_panel::{render_inspector_panel, InspectorParams};
 pub use crate::ui::sidebar_panel::format_tracked_small_caps;
@@ -17,6 +15,7 @@ use crate::ui::step_audio_zones::StepAudioZones;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::step_text_metadata::StepTextMetadata;
+use crate::ui::studio_shell_state::StudioSnapshot;
 use crate::ui::theme::StudioThemeTokens;
 use crate::ui::youtube_hub::YouTubeHub;
 use crate::ui::youtube_publish::{PublishAction, PublishRequest};
@@ -54,8 +53,8 @@ pub struct StudioShell {
     pub window_controls_style: WindowControlsStyle,
     /// Maximized state flag for the window chrome.
     pub is_maximized: bool,
-    /// AppKit-style undo and redo manager.
-    pub undo_manager: NSUndoManager<StudioTab>,
+    /// AppKit-style content-aware undo and redo manager (`REQ-KRX-041-06`).
+    pub undo_manager: NSUndoManager<StudioSnapshot>,
     /// System toast notifications manager.
     pub toast_manager: MacToastManager,
     /// Command palette for quick shortcut access (Cmd+K).
@@ -86,6 +85,10 @@ pub struct StudioShell {
     pub youtube: YouTubeHub,
     /// Canvas viewport zoom factor.
     pub zoom_factor: f32,
+    /// Active UI & LLM localization language (`NL / EN / DE / ES`) (`REQ-KRX-044-03`).
+    pub locale: StudioLocale,
+    /// Active localized UI string and prompt catalog (`REQ-KRX-044-03`).
+    pub i18n: I18nCatalog,
 }
 
 impl StudioShell {
@@ -127,6 +130,8 @@ impl StudioShell {
             service_status: ServiceStatusReport::checking().status_line(),
             youtube: YouTubeHub::new(),
             zoom_factor: 1.0,
+            locale: StudioLocale::Nl,
+            i18n: I18nCatalog::for_locale(StudioLocale::Nl),
         }
     }
 
@@ -140,46 +145,6 @@ impl StudioShell {
     pub fn new_with_paths(theme: MacTheme, tokens: StudioThemeTokens, paths: &PathsConfig) -> Self {
         let steps = crate::ui::studio_seeder::load_or_seed_workflow_steps(&tokens, paths);
         Self::from_steps(theme, tokens, steps)
-    }
-
-    /// Synchronizes Steps 2, 3, and 4 from the currently loaded video in Step 1.
-    pub fn sync_steps_from_active_video(&mut self) {
-        if let Some(entry) = self
-            .step_ingest
-            .catalog
-            .iter()
-            .find(|e| e.video_id == self.step_ingest.active_video_id)
-        {
-            self.step_audio.zone_split_sec = entry.zone_split_sec as f32;
-            self.step_audio.gate1_approved = false;
-            self.step_text.youtube_title =
-                format!("{} — {}", entry.title_and_scripture(), entry.speaker);
-            self.step_text.gate2_approved = false;
-            self.step_text.pending_publish = None;
-            self.step_shorts.reset_for_video(
-                self.step_ingest.video_path.clone(),
-                entry.short_titles.clone(),
-            );
-        }
-    }
-
-    /// Selects a video from the Step 1 library by `video_id` and synchronizes all studio steps.
-    pub fn select_video_by_id(&mut self, video_id: &str) {
-        if self.step_ingest.load_video_by_id(video_id).is_some() {
-            self.sync_steps_from_active_video();
-        }
-    }
-
-    /// Extracts a key sermon fragment Short from the selected text in Step 1, populates Step 4, and switches to `ShortsStudio`.
-    pub fn extract_short_from_selected_text(
-        &mut self,
-    ) -> Result<ShortHighlightCandidate, KeryxError> {
-        let candidate = self.step_ingest.extract_short_from_selected_text()?;
-        let _ = self.step_ingest.pending_short_from_text.take();
-        self.step_shorts.source_video_path = self.step_ingest.video_path.clone();
-        self.step_shorts.apply_short_candidate(&candidate);
-        self.set_active_tab(StudioTab::ShortsStudio);
-        Ok(candidate)
     }
 
     /// Returns the exact AppKit 24pt budget for the canvas footer.
@@ -211,7 +176,7 @@ impl StudioShell {
         let mut right_split_pos = (available_body_w - self.inspector_width).max(min_center_w);
 
         let active_tab = self.active_tab;
-        let tab_name = self.tab_name(active_tab);
+        let tab_name = self.tab_name(active_tab).to_string();
         self.youtube.poll();
         if self.youtube.is_busy() {
             ui.ctx()
@@ -223,6 +188,19 @@ impl StudioShell {
         let zoom_factor = self.zoom_factor;
 
         let prev_video_id = self.step_ingest.active_video_id.clone();
+        let prev_in = self.step_ingest.in_point_sec;
+        let prev_out = self.step_ingest.out_point_sec;
+        let prev_redact_len = self.step_ingest.redactions.len();
+        self.poll_step2_audio_worker();
+        self.poll_step3_text_worker();
+        self.poll_step4_render_worker();
+        if self.step_audio.is_processing
+            || self.step_text.is_aligning
+            || self.step_shorts.is_rendering_short
+        {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(HUB_POLL_INTERVAL_MS));
+        }
         let inspector_params = InspectorParams {
             gate1_approved: self.step_audio.gate1_approved,
             gate2_approved: self.step_text.gate2_approved,
@@ -281,7 +259,7 @@ impl StudioShell {
                             &theme,
                             &tokens,
                             active_tab,
-                            tab_name,
+                            &tab_name,
                             zoom_factor,
                             step_ingest,
                             step_audio,
@@ -306,7 +284,15 @@ impl StudioShell {
 
         if self.step_ingest.active_video_id != prev_video_id {
             self.sync_steps_from_active_video();
+        } else if (self.step_ingest.in_point_sec - prev_in).abs() > f32::EPSILON
+            || (self.step_ingest.out_point_sec - prev_out).abs() > f32::EPSILON
+            || self.step_ingest.redactions.len() != prev_redact_len
+        {
+            self.step_audio.invalidate_gate1_and_renders();
         }
+        self.poll_step2_audio_worker();
+        self.poll_step3_text_worker();
+        self.poll_step4_render_worker();
         for msg in self.step_ingest.pending_toasts.drain(..) {
             self.toast_manager.error(&msg);
         }

@@ -2,8 +2,19 @@
 
 use crate::error::KeryxError;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Composition mode for 9:16 vertical Shorts (`REQ-KRX-043-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ShortsCompositionMode {
+    /// 4-layer Splitscreen Stack (Logo + Beamer Slide + 2x Speaker Camera + Subtitles).
+    #[default]
+    SplitscreenStack,
+    /// Single 16:9 camera center/focus crop directly to vertical 9:16 (`1080x1920`).
+    SingleCameraCenterCrop,
+}
 
 /// Specification of church profile metadata, branding, and video layouts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +88,9 @@ pub struct ShortsStackLayout {
     pub camera_zone: ZoneRect,
     /// Bottom subtitle caption placement zone.
     pub subtitle_zone: SubtitleZone,
+    /// Composition mode (`SplitscreenStack` by default or `SingleCameraCenterCrop`) (`REQ-KRX-043-01`).
+    #[serde(default)]
+    pub composition_mode: ShortsCompositionMode,
 }
 
 /// Vertical positioning for church logo banner.
@@ -144,9 +158,9 @@ impl ChurchProfile {
                 "website_url must not be empty".to_string(),
             ));
         }
-        if !self.website_url.contains("ebghetbaken.nl") {
+        if !self.website_url.starts_with("https://") || !self.website_url.contains('.') {
             return Err(KeryxError::Validation(
-                "website_url must point to ebghetbaken.nl".to_string(),
+                "website_url must be a valid https:// domain".to_string(),
             ));
         }
         if !self.locked_footer_template.contains("{speaker_name}")
@@ -156,12 +170,27 @@ impl ChurchProfile {
                 "locked_footer_template must contain {speaker_name} and {service_date}".to_string(),
             ));
         }
-        if self.source_video_geometry.source_width == 0
-            || self.source_video_geometry.source_height == 0
-        {
+        let geo = &self.source_video_geometry;
+        if geo.source_width == 0 || geo.source_height == 0 {
             return Err(KeryxError::Validation(
                 "source_video_geometry dimensions must be positive".to_string(),
             ));
+        }
+        for (name, r) in [
+            ("slide_rect", &geo.slide_rect),
+            ("camera_rect", &geo.camera_rect),
+            ("burned_logo_rect", &geo.burned_logo_rect),
+        ] {
+            if r.width == 0
+                || r.height == 0
+                || r.x.saturating_add(r.width) > geo.source_width
+                || r.y.saturating_add(r.height) > geo.source_height
+            {
+                return Err(KeryxError::Validation(format!(
+                    "{name} ({}x{} at {},{}) exceeds source_video_geometry ({}x{})",
+                    r.width, r.height, r.x, r.y, geo.source_width, geo.source_height
+                )));
+            }
         }
         if self.shorts_stack_layout.canvas_width == 0 || self.shorts_stack_layout.canvas_height == 0
         {
@@ -172,10 +201,116 @@ impl ChurchProfile {
         Ok(())
     }
 
+    /// Atomically saves a validated [`ChurchProfile`] via `<path>.tmp` rename (`REQ-KRX-043-02`).
+    pub fn save_atomic(&self, path: &Path) -> Result<(), KeryxError> {
+        self.validate()?;
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let tmp_path = PathBuf::from(format!("{}.tmp", path.display()));
+        let bytes = serde_json::to_vec_pretty(self)?;
+        {
+            let mut file = File::create(&tmp_path)?;
+            file.write_all(&bytes)?;
+            file.flush()?;
+        }
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    }
+
     /// Renders the locked church footer with guaranteed invariant metadata.
     pub fn render_locked_footer(&self, speaker_name: &str, service_date: &str) -> String {
         self.locked_footer_template
             .replace("{speaker_name}", speaker_name)
             .replace("{service_date}", service_date)
+    }
+}
+
+impl crate::config::TimeScales {
+    /// Number of seconds in a minute.
+    pub fn seconds_per_minute() -> u64 {
+        60
+    }
+
+    /// Number of minutes in an hour.
+    pub fn minutes_per_hour() -> u64 {
+        60
+    }
+
+    /// Number of milliseconds in a second.
+    pub fn millis_per_second() -> u64 {
+        1000
+    }
+
+    /// Percentage divisor (`100.0`).
+    pub fn percent_divisor() -> f32 {
+        100.0
+    }
+
+    /// Minimum normalized waveform bar height (`0.05`).
+    pub fn waveform_min_bar() -> f32 {
+        0.05
+    }
+
+    /// Maximum normalized waveform bar height (`0.95`).
+    pub fn waveform_max_bar() -> f32 {
+        0.95
+    }
+
+    /// Default number of bars in the timeline scrubber waveform (`64`).
+    pub fn waveform_default_bars() -> usize {
+        64
+    }
+
+    /// Low-rate mono PCM sample rate in Hz for fast audio waveform extraction (`100`).
+    pub fn waveform_sample_rate_hz() -> u32 {
+        100
+    }
+
+    /// Maximum allowed duration difference in seconds between a fast sermon WAV and a video (`2.0`).
+    pub fn waveform_duration_tolerance_sec() -> f64 {
+        2.0
+    }
+
+    /// Maximum number of Short highlights per sermon in Step 4 (`3`).
+    pub fn max_short_highlights() -> usize {
+        3
+    }
+
+    /// Half-window duration in seconds around `zone_split_sec` for the 10s A/B audio preview (`5.0`).
+    pub fn ab_preview_half_window_sec() -> f64 {
+        5.0
+    }
+
+    /// Default fallback LUFS for a closed microphone zone (`-44.0`).
+    pub fn default_closed_mic_lufs() -> f64 {
+        -44.0
+    }
+
+    /// Default fallback LUFS for an open microphone zone (`-22.0`).
+    pub fn default_open_mic_lufs() -> f64 {
+        -22.0
+    }
+
+    /// Logarithmic amplitude-to-dBFS factor (`20.0`).
+    pub fn dbfs_reference_scale() -> f64 {
+        20.0
+    }
+
+    /// Silence floor in dBFS (`-90.0`).
+    pub fn dbfs_floor() -> f64 {
+        -90.0
+    }
+
+    /// Decibel power base (`10.0`).
+    pub fn decibel_base() -> f64 {
+        10.0
+    }
+
+    /// Full-scale 16-bit signed PCM amplitude (`32768.0`).
+    pub fn pcm_i16_max_amplitude() -> f64 {
+        32768.0
     }
 }

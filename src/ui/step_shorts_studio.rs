@@ -1,19 +1,24 @@
 //! Step 4: 9:16 Shorts Studio & Multi-Platform Publishing view for Keryx Studio.
 //!
 //! Normative References:
-//! - SPEC-001 `TC-KRX-021`, `TC-KRX-027` & `TC-KRX-032`
+//! - SPEC-001 `TC-KRX-021`, `TC-KRX-027`, `TC-KRX-032` & `TC-KRX-040`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
 use crate::config::ShortsConstraintsConfig;
 use crate::domain::ShortDurationFitness;
-use crate::services::{PublishSchedule, ShortSocialPost, SocialPlatform};
+use crate::services::Step4RenderWorkerUpdate;
 use crate::ui::inspector_panel::render_socials_and_schedule_section;
 use crate::ui::media_preview_worker::{MediaPreviewWorker, Step4PreviewUpdate};
 use crate::ui::shorts_highlights::ShortHighlightSlot;
+use crate::ui::studio_ux_controls::{
+    default_scheduled_mac_date, format_mac_date_iso8601, render_step4_player_view,
+};
 use crate::ui::theme::StudioThemeTokens;
 use crate::ui::transcript_selector_panel::render_srt_and_tags_section;
 use egui::{Ui, Vec2};
-use egui_macview::{MacButtonCell, MacCard, MacPopUpButton, MacSlider, MacTheme, MacThumbnailCell};
+use egui_macview::{
+    MacButtonCell, MacCard, MacDate, MacPopUpButton, MacSlider, MacTheme, MacThumbnailCell,
+};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
@@ -45,7 +50,7 @@ pub struct StepShortsStudio {
     pub preview_frame_rgba: Option<(u32, u32, Vec<u8>)>,
     /// Uploaded `egui::TextureHandle` for the 9:16 preview card.
     pub preview_texture: Option<egui::TextureHandle>,
-    /// Clear Dutch status or error message for 9:16 preview generation.
+    /// Clear Dutch status or error message for 9:16 preview and Short MP4 rendering.
     pub preview_status_nl: String,
     /// Whether an asynchronous `ffmpeg` 9:16 preview job is currently running.
     pub is_generating_preview: bool,
@@ -84,6 +89,31 @@ pub struct StepShortsStudio {
     pub whatsapp_share_copied: bool,
     /// Human approval flag for Controle 3 (`gate3_approved`).
     pub gate3_approved: bool,
+    /// Path to the rendered 9:16 Short `.mp4` (`<output_shorts_dir>/<id>_short_<slot>.mp4`) after Controle 3 (`TC-KRX-040`).
+    pub rendered_short_mp4_path: Option<String>,
+    /// Path to the exported word-timed `.srt` file (`<output_shorts_dir>/<id>_short_<slot>.srt`) (`TC-KRX-040`).
+    pub rendered_short_srt_path: Option<String>,
+    /// Uploaded YouTube Short video ID after Controle 3 resumable upload (`TC-KRX-040`).
+    pub uploaded_youtube_short_id: Option<String>,
+    /// Whether an asynchronous 9:16 Short MP4 render job is currently running.
+    pub is_rendering_short: bool,
+    /// Pending user click on the Short MP4 render action button.
+    pub pending_render_short: bool,
+    pub(crate) render_rx: Option<Arc<Mutex<mpsc::Receiver<Step4RenderWorkerUpdate>>>>,
+    /// Structured publication date/time bound to `MacDatePicker` (`REQ-KRX-041-01`).
+    pub scheduled_date: MacDate,
+    /// Expanded state of the visual `ClockAndCalendar` `MacDisclosureGroup` (`REQ-KRX-041-03`).
+    pub calendar_disclosure_open: bool,
+    /// Progress ratio (`0.0..=1.0`) of the Step 4 `MacPlayerView` (`REQ-KRX-041-02`).
+    pub short_player_progress: f32,
+    /// Playing flag of the Step 4 `MacPlayerView` (`REQ-KRX-041-02`).
+    pub short_is_playing: bool,
+    /// Volume (`0.0..=1.0`) of the Step 4 `MacPlayerView`.
+    pub short_player_volume: f32,
+    /// Mute flag of the Step 4 `MacPlayerView`.
+    pub short_player_muted: bool,
+    /// Playback speed (`0.5x..=2.0x`) of the Step 4 `MacPlayerView`.
+    pub short_player_rate: f32,
 }
 
 impl StepShortsStudio {
@@ -95,6 +125,8 @@ impl StepShortsStudio {
         let fitness_label = ShortDurationFitness::evaluate(dur, &shorts_constraints)
             .label_nl()
             .to_string();
+        let scheduled_date = default_scheduled_mac_date();
+        let scheduled_iso8601 = format_mac_date_iso8601(scheduled_date);
         Self {
             selected_short_idx: 0,
             shorts_titles,
@@ -124,49 +156,31 @@ impl StepShortsStudio {
             publish_fb_reels: true,
             publish_tiktok: true,
             schedule_mode_idx: 0,
-            scheduled_iso8601: "2026-11-02T19:00:00Z".to_string(),
+            scheduled_iso8601,
             camera_crop_x_pct: tokens.default_camera_crop_x_pct,
             whatsapp_share_copied: false,
             gate3_approved: false,
+            rendered_short_mp4_path: None,
+            rendered_short_srt_path: None,
+            uploaded_youtube_short_id: None,
+            is_rendering_short: false,
+            pending_render_short: false,
+            render_rx: None,
+            scheduled_date,
+            calendar_disclosure_open: false,
+            short_player_progress: 0.0,
+            short_is_playing: false,
+            short_player_volume: 1.0,
+            short_player_muted: false,
+            short_player_rate: 1.0,
         }
-    }
-
-    /// Adds a word-bounded subtitle row for the short video.
-    pub fn add_srt_line(
-        &mut self,
-        start: impl Into<String>,
-        end: impl Into<String>,
-        text: impl Into<String>,
-    ) {
-        self.srt_lines.push((start.into(), end.into(), text.into()));
-        self.sync_active_slot_from_fields();
-    }
-
-    /// Appends a tag to the YouTube Shorts tag collection.
-    pub fn add_yt_tag(&mut self, tag: impl Into<String>) {
-        self.yt_tags.push(tag.into());
-    }
-
-    /// Appends a hashtag to the Instagram Reels hashtag collection.
-    pub fn add_ig_hashtag(&mut self, hashtag: impl Into<String>) {
-        self.ig_hashtags.push(hashtag.into());
-    }
-
-    /// Sets the preview frame path and resets `gate3_approved`.
-    pub fn set_preview_frame_path(&mut self, path: Option<String>) {
-        self.preview_frame_path = path;
-        self.gate3_approved = false;
-        self.sync_active_slot_from_fields();
     }
 
     /// Generates the 9:16 midpoint preview frame for `[short_start_sec, short_end_sec]`, spawning async FFmpeg when `source_video_path` exists.
     pub fn generate_midpoint_preview_frame(&mut self) -> String {
         let midpoint =
             self.short_start_sec + (self.short_end_sec - self.short_start_sec).max(0.0) * 0.5;
-        self.gate3_approved = false;
-        self.preview_frame_path = None;
-        self.preview_texture = None;
-        self.preview_frame_rgba = None;
+        self.clear_preview_and_gate3();
         if Path::new(&self.source_video_path).exists() {
             let (out_path, rx) = MediaPreviewWorker::spawn_step4_short_preview(
                 self.source_video_path.clone(),
@@ -192,71 +206,10 @@ impl StepShortsStudio {
         }
     }
 
-    /// Selects the active target social platform tab (0 = Shorts, 1 = Reels/TikTok).
-    pub fn set_platform(&mut self, platform: usize) {
-        self.selected_platform = platform;
-    }
-
-    /// Updates the publication schedule mode (`0 = Direct`, `1 = Inplannen`, `2 = Concept`).
-    pub fn set_schedule_mode(&mut self, mode_idx: usize) {
-        self.schedule_mode_idx = mode_idx;
-    }
-
-    /// Updates the horizontal camera crop focus percentage, invalidating any stale preview and resetting `gate3_approved`.
-    pub fn set_camera_crop_x_pct(&mut self, pct: f32) {
-        if (self.camera_crop_x_pct - pct).abs() > f32::EPSILON {
-            self.camera_crop_x_pct = pct;
-            self.clear_preview_and_gate3();
-            self.sync_active_slot_from_fields();
-        }
-    }
-
-    /// Returns the list of enabled target social platforms from the 4 UI toggles.
-    pub fn active_platforms(&self) -> Vec<SocialPlatform> {
-        [
-            (self.publish_yt_shorts, SocialPlatform::YouTubeShorts),
-            (self.publish_ig_reels, SocialPlatform::InstagramReels),
-            (self.publish_fb_reels, SocialPlatform::FacebookReels),
-            (self.publish_tiktok, SocialPlatform::TikTok),
-        ]
-        .into_iter()
-        .filter_map(|(enabled, plat)| enabled.then_some(plat))
-        .collect()
-    }
-
-    /// Returns the active [`PublishSchedule`] corresponding to `schedule_mode_idx`.
-    pub fn active_schedule(&self) -> PublishSchedule {
-        match self.schedule_mode_idx {
-            0 => PublishSchedule::Immediate,
-            1 => PublishSchedule::Scheduled {
-                publish_at_iso8601: self.scheduled_iso8601.clone(),
-            },
-            _ => PublishSchedule::DraftOnly,
-        }
-    }
-
-    /// Constructs a [`ShortSocialPost`] from the current Step 4 studio controls.
-    pub fn build_social_post(&self) -> ShortSocialPost {
-        let title = self
-            .shorts_titles
-            .get(self.selected_short_idx)
-            .cloned()
-            .unwrap_or_else(|| "Korte Preek-overdenking".to_string());
-        ShortSocialPost {
-            title,
-            caption: self.caption.clone(),
-            hashtags: self.ig_hashtags.clone(),
-            video_url: "https://media.ebghetbaken.nl/shorts/short_01.mp4".to_string(),
-            sermon_youtube_url: "https://youtu.be/YTXGTFGjgu0".to_string(),
-            schedule: self.active_schedule(),
-            platforms: self.active_platforms(),
-        }
-    }
-
     /// Renders the Shorts Studio interface.
     pub fn show(&mut self, ui: &mut Ui, theme: &MacTheme, tokens: &StudioThemeTokens) {
         self.poll_preview_updates(Some(ui.ctx()));
-        if self.is_generating_preview {
+        if self.is_generating_preview || self.is_rendering_short {
             ui.ctx().request_repaint();
         }
 
@@ -265,7 +218,7 @@ impl StepShortsStudio {
                 .strong()
                 .color(theme.label()),
         );
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
 
         if !self.shorts_titles.is_empty() {
             ui.label(
@@ -282,7 +235,7 @@ impl StepShortsStudio {
             }
         }
 
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
         let clip_info = format!(
             "Gekoppeld Preekfragment: {:.1}s – {:.1}s  |  Duur: {:.1}s  |  Status: {}",
             self.short_start_sec,
@@ -292,7 +245,7 @@ impl StepShortsStudio {
         );
         ui.label(egui::RichText::new(clip_info).color(theme.secondary_label()));
 
-        ui.add_space(tokens.panel_padding);
+        tokens.panel_gap(ui);
         ui.label(
             egui::RichText::new("9:16 Stilstaand Preview-frame & Camera X-Focus (%):")
                 .strong()
@@ -331,7 +284,9 @@ impl StepShortsStudio {
                     .show(card_ui);
             });
 
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
+        render_step4_player_view(self, ui, theme, tokens);
+        tokens.row_gap(ui);
         let prev_btn = MacButtonCell::new("Genereer Preview-frame")
             .selected(self.preview_frame_path.is_some())
             .theme(theme);
@@ -339,7 +294,7 @@ impl StepShortsStudio {
             let _ = self.generate_midpoint_preview_frame();
         }
 
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
         ui.label(
             egui::RichText::new(format!(
                 "Camera Horizontale Focus: {:.1}%",
@@ -356,9 +311,9 @@ impl StepShortsStudio {
         .show(ui);
         self.set_camera_crop_x_pct(crop_pct);
 
-        ui.add_space(tokens.panel_padding);
+        tokens.panel_gap(ui);
         render_srt_and_tags_section(self, ui, theme, tokens);
-        ui.add_space(tokens.panel_padding);
+        tokens.panel_gap(ui);
         render_socials_and_schedule_section(self, ui, theme, tokens);
     }
 }

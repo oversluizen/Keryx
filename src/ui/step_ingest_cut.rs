@@ -92,6 +92,16 @@ pub struct StepIngestCut {
     pub last_action_error_nl: Option<String>,
     /// Queued Dutch error messages to display via `StudioShell::toast_manager`.
     pub pending_toasts: Vec<String>,
+    /// Whether the Step 1 `MacPlayerView` preview play-loop is currently playing (`REQ-KRX-041-02`).
+    pub is_playing_preview: bool,
+    /// Audio output volume (`0.0..=1.0`) bound to Step 1 `MacPlayerView`.
+    pub player_volume: f32,
+    /// Audio mute state bound to Step 1 `MacPlayerView`.
+    pub player_muted: bool,
+    /// Playback speed factor (`0.5x..=2.0x`) bound to Step 1 `MacPlayerView`.
+    pub player_rate: f32,
+    /// Expanded state of the Pastoral Redaction `MacDisclosureGroup` (`REQ-KRX-041-03`).
+    pub redaction_disclosure_open: bool,
 }
 
 impl StepIngestCut {
@@ -141,6 +151,11 @@ impl StepIngestCut {
             library_scroll_offset: egui::Vec2::ZERO,
             last_action_error_nl: None,
             pending_toasts: Vec::new(),
+            is_playing_preview: false,
+            player_volume: 1.0,
+            player_muted: false,
+            player_rate: 1.0,
+            redaction_disclosure_open: true,
         }
     }
 
@@ -250,54 +265,6 @@ impl StepIngestCut {
         .inspect_err(|e| self.record_error_nl(e.to_string()))
     }
 
-    /// Snaps `in_point_sec` to the start timestamp of the selected transcript sentence.
-    pub fn snap_in_point_to_selected_text(&mut self) -> Result<f32, KeryxError> {
-        let (start_sec, _) = TextVideoLinker::snap_in_out_to_selection(
-            &self.transcript,
-            &self.selected_transcript_segments,
-        )
-        .inspect_err(|e| self.record_error_nl(e.to_string()))?;
-        let candidate_in = start_sec as f32;
-        if candidate_in >= self.out_point_sec {
-            let msg = format!(
-                "In-punt ({candidate_in:.1}s) moet vóór Uit-punt ({:.1}s) liggen",
-                self.out_point_sec
-            );
-            self.record_error_nl(msg.clone());
-            return Err(KeryxError::Validation(msg));
-        }
-        self.in_point_sec = candidate_in;
-        self.playhead_sec = self.in_point_sec;
-        self.last_action_error_nl = None;
-        self.persist_active_step1_edits_to_catalog();
-        self.trigger_frame_if_idle();
-        Ok(self.in_point_sec)
-    }
-
-    /// Snaps `out_point_sec` to the end timestamp of the selected transcript sentence.
-    pub fn snap_out_point_to_selected_text(&mut self) -> Result<f32, KeryxError> {
-        let (_, end_sec) = TextVideoLinker::snap_in_out_to_selection(
-            &self.transcript,
-            &self.selected_transcript_segments,
-        )
-        .inspect_err(|e| self.record_error_nl(e.to_string()))?;
-        let candidate_out = end_sec as f32;
-        if candidate_out <= self.in_point_sec {
-            let msg = format!(
-                "Uit-punt ({candidate_out:.1}s) moet ná In-punt ({:.1}s) liggen",
-                self.in_point_sec
-            );
-            self.record_error_nl(msg.clone());
-            return Err(KeryxError::Validation(msg));
-        }
-        self.out_point_sec = candidate_out;
-        self.playhead_sec = self.out_point_sec;
-        self.last_action_error_nl = None;
-        self.persist_active_step1_edits_to_catalog();
-        self.trigger_frame_if_idle();
-        Ok(self.out_point_sec)
-    }
-
     /// Updates the in-point boundary in seconds.
     pub fn set_in_point(&mut self, val: f32) {
         self.in_point_sec = val;
@@ -368,11 +335,11 @@ impl StepIngestCut {
             ui.ctx().request_repaint();
         }
         render_video_library_section(self, ui, theme, tokens);
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
         render_timeline_scrubber_section(self, ui, theme, tokens);
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
         render_transcript_selector_section(self, ui, theme, tokens);
-        ui.add_space(tokens.row_spacing);
+        tokens.row_gap(ui);
         render_redaction_section(self, ui, theme, tokens);
     }
 }

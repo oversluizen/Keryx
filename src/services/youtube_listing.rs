@@ -156,10 +156,10 @@ impl YouTubeApi {
             ));
         }
         let (mut ids, list_calls) = self.list_playlist_video_ids(&channel.uploads_playlist_id)?;
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::BTreeSet::new();
         ids.retain(|id| seen.insert(id.clone()));
         let (mut videos, detail_calls) = self.video_details(&ids)?;
-        let order: std::collections::HashMap<&str, usize> = ids
+        let order: std::collections::BTreeMap<&str, usize> = ids
             .iter()
             .enumerate()
             .map(|(i, id)| (id.as_str(), i))
