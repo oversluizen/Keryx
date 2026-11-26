@@ -304,10 +304,62 @@ impl UreqTransport {
 #[cfg(target_arch = "wasm32")]
 impl HttpTransport for UreqTransport {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, KeryxError> {
-        Err(KeryxError::YouTube(format!(
-            "WASM browser transport vereist fetch/XHR bridge voor {} {}",
-            request.method.as_str(),
-            request.url
-        )))
+        let xhr = web_sys::XmlHttpRequest::new().map_err(|_| {
+            KeryxError::YouTube("Kan XmlHttpRequest niet aanmaken in browser".to_string())
+        })?;
+        xhr.open_with_async(request.method.as_str(), &request.url, false)
+            .map_err(|_| {
+                KeryxError::YouTube(format!(
+                    "Browser XHR open mislukt voor {} {}",
+                    request.method.as_str(),
+                    request.url
+                ))
+            })?;
+        for (k, v) in &request.headers {
+            let _ = xhr.set_request_header(k, v);
+        }
+        match &request.body {
+            HttpBody::Empty => {
+                xhr.send().map_err(|_| {
+                    KeryxError::YouTube(format!(
+                        "Laptop-Bridge niet bereikbaar op {} (start keryx.exe op je laptop)",
+                        request.url
+                    ))
+                })?;
+            }
+            HttpBody::Json(val) => {
+                let _ = xhr.set_request_header("Content-Type", "application/json");
+                let body_str = val.to_string();
+                xhr.send_with_opt_str(Some(&body_str)).map_err(|_| {
+                    KeryxError::YouTube(format!(
+                        "Laptop-Bridge verzenden mislukt naar {}",
+                        request.url
+                    ))
+                })?;
+            }
+            HttpBody::Form(fields) => {
+                let _ = xhr.set_request_header("Content-Type", "application/x-www-form-urlencoded");
+                let mut ser = url::form_urlencoded::Serializer::new(String::new());
+                for (k, v) in fields {
+                    ser.append_pair(k, v);
+                }
+                let encoded = ser.finish();
+                xhr.send_with_opt_str(Some(&encoded)).map_err(|_| {
+                    KeryxError::YouTube(format!("Form-request mislukt naar {}", request.url))
+                })?;
+            }
+            _ => {
+                xhr.send().map_err(|_| {
+                    KeryxError::YouTube(format!("Request mislukt naar {}", request.url))
+                })?;
+            }
+        }
+        let status = xhr.status().unwrap_or(500);
+        let body = xhr.response_text().ok().flatten().unwrap_or_default();
+        Ok(HttpResponse {
+            status,
+            headers: Vec::new(),
+            body,
+        })
     }
 }

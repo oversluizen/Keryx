@@ -4,8 +4,7 @@
 //! - SPEC-001 `TC-KRX-018` .. `TC-KRX-022`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, AppKit Invariants)
 
-use crate::config::{I18nCatalog, PathsConfig, StudioLocale};
-use crate::services::ServiceStatusReport;
+use crate::config::{I18nCatalog, StudioLocale};
 use crate::ui::inspector_panel::{render_inspector_panel, InspectorParams};
 pub use crate::ui::sidebar_panel::format_tracked_small_caps;
 use crate::ui::sidebar_panel::{
@@ -21,7 +20,7 @@ use crate::ui::youtube_hub::YouTubeHub;
 use crate::ui::youtube_publish::{PublishAction, PublishRequest};
 use egui::{Align, Layout};
 use egui_macview::{
-    theme::{MacAppearance, MacTheme, WindowControlsStyle},
+    theme::{MacTheme, WindowControlsStyle},
     MacCommandPalette, MacSplitOrientation, MacSplitView, MacToastManager, NSMenu, NSUndoManager,
 };
 
@@ -95,67 +94,14 @@ pub struct StudioShell {
     pub bridge_connected: bool,
     /// Dutch status line for the Home-Laptop Live Bridge (`REQ-KRX-051`).
     pub bridge_status_nl: String,
+    /// Whether the collapsible YouTube & Laptop Bridge connection drawer is open (`REQ-KRX-055`).
+    pub show_connection_drawer: bool,
+    /// Shared state handle when an embedded [`crate::services::LaptopBridgeDaemon`] is attached (`REQ-KRX-053`).
+    pub bridge_daemon_state:
+        Option<std::sync::Arc<std::sync::Mutex<crate::services::BridgeDaemonState>>>,
 }
 
 impl StudioShell {
-    fn from_steps(
-        theme: MacTheme,
-        tokens: StudioThemeTokens,
-        steps: (
-            StepIngestCut,
-            StepAudioZones,
-            StepTextMetadata,
-            StepShortsStudio,
-        ),
-    ) -> Self {
-        let theme = theme.with_window_controls_style(WindowControlsStyle::NativeHost);
-        let appearance_idx = match theme.appearance {
-            MacAppearance::Aqua => 0,
-            MacAppearance::Anthracite => 1,
-            MacAppearance::DarkAqua => 2,
-        };
-        Self {
-            sidebar_width: tokens.sidebar_initial_width,
-            inspector_width: tokens.inspector_initial_width,
-            theme,
-            tokens,
-            appearance_idx,
-            window_controls_style: WindowControlsStyle::NativeHost,
-            is_maximized: false,
-            undo_manager: NSUndoManager::new(),
-            toast_manager: MacToastManager::new(),
-            palette: MacCommandPalette::new(crate::ui::studio_seeder::seed_command_palette_items()),
-            active_tab: StudioTab::IngestCut,
-            step_ingest: steps.0,
-            step_audio: steps.1,
-            step_text: steps.2,
-            step_shorts: steps.3,
-            open_menu_idx: None,
-            highlighted_item_idx: None,
-            menus: NSMenu::default_menu_bar(),
-            service_status: ServiceStatusReport::checking().status_line(),
-            youtube: YouTubeHub::new(),
-            zoom_factor: 1.0,
-            locale: StudioLocale::Nl,
-            i18n: I18nCatalog::for_locale(StudioLocale::Nl),
-            bridge_url: crate::services::DEFAULT_LAPTOP_BRIDGE_URL.to_string(),
-            bridge_connected: false,
-            bridge_status_nl: "Laptop-Bridge gereed (lokale modus / zondag-demo)".to_string(),
-        }
-    }
-
-    /// Constructs a new `StudioShell` with specified theme and design tokens, seeded with realistic sermon data.
-    pub fn new(theme: MacTheme, tokens: StudioThemeTokens) -> Self {
-        let steps = crate::ui::studio_seeder::seed_workflow_steps(&tokens);
-        Self::from_steps(theme, tokens, steps)
-    }
-
-    /// Constructs a new `StudioShell` backed by the live production `sermons.db` catalog and configured media directories.
-    pub fn new_with_paths(theme: MacTheme, tokens: StudioThemeTokens, paths: &PathsConfig) -> Self {
-        let steps = crate::ui::studio_seeder::load_or_seed_workflow_steps(&tokens, paths);
-        Self::from_steps(theme, tokens, steps)
-    }
-
     /// Returns the exact AppKit 24pt budget for the canvas footer.
     pub fn canvas_footer_height(&self) -> f32 {
         self.tokens.canvas_footer_height
@@ -187,6 +133,7 @@ impl StudioShell {
         let active_tab = self.active_tab;
         let tab_name = self.tab_name(active_tab).to_string();
         self.youtube.poll();
+        let _ = self.poll_bridge_daemon();
         if self.youtube.is_busy() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(HUB_POLL_INTERVAL_MS));
@@ -225,6 +172,7 @@ impl StudioShell {
         let step_text = &mut self.step_text;
         let step_shorts = &mut self.step_shorts;
         let youtube = &mut self.youtube;
+        let show_connection_drawer = self.show_connection_drawer;
 
         let mut do_undo = false;
         let mut do_redo = false;
@@ -268,9 +216,7 @@ impl StudioShell {
                             center_ui,
                             &theme,
                             &tokens,
-                            active_tab,
-                            &tab_name,
-                            zoom_factor,
+                            (active_tab, &tab_name, zoom_factor, show_connection_drawer),
                             step_ingest,
                             step_audio,
                             step_text,

@@ -4,6 +4,7 @@
 //! - SPEC-001 `TC-KRX-018`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
+use crate::services::UreqTransport;
 use crate::ui::step_audio_zones::StepAudioZones;
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
@@ -14,9 +15,10 @@ use crate::ui::youtube_hub::YouTubeHub;
 use crate::ui::youtube_panel::render_youtube_panel;
 use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect, Stroke, StrokeKind};
 use egui_macview::{
-    theme::MacAppearance, MacCanvasFooter, MacMenuBar, MacOutlineView, MacScrollView,
+    theme::MacAppearance, MacButtonCell, MacCanvasFooter, MacOutlineView, MacScrollView,
     MacSegmentedControl, MacTheme, MacToolbar,
 };
+use std::time::Duration;
 
 /// Formats uppercase section headers with optical tracking without intermediate allocations.
 pub fn format_tracked_small_caps(text: &str) -> String {
@@ -55,6 +57,17 @@ pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: 
     let mut is_max = shell.is_maximized;
     let cur_mode = shell.appearance_idx;
     let control_h = tokens.toolbar_control_height;
+    let yt_ok = shell.youtube_is_connected();
+    let drawer_open = shell.show_connection_drawer;
+    let status_pill_label = if yt_ok {
+        "● YouTube: EBG Het Baken  |  Laptop Actief"
+    } else if shell.bridge_connected {
+        "● Laptop Verbonden  |  Klik voor YouTube Login"
+    } else {
+        "● Verbind met Laptop & YouTube (Poort 8090)"
+    };
+    let mut toggle_drawer = false;
+    let mut do_sync_bridge = false;
 
     MacToolbar::new("")
         .id("keryx_main_toolbar")
@@ -63,70 +76,61 @@ pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: 
         .window_controls_style(shell.window_controls_style)
         .maximized(&mut is_max)
         .show_in_rect(ui, toolbar_rect, |tb_ui| {
-            let right_area = tb_ui.max_rect();
-            if right_area.width() > 0.0 {
-                let mut right_ui = tb_ui.new_child(
+            let full_area = tb_ui.max_rect();
+            if full_area.width() > 0.0 {
+                let mut row_ui = tb_ui.new_child(
                     egui::UiBuilder::new()
-                        .id_salt("toolbar_right_controls")
-                        .max_rect(right_area)
-                        .layout(Layout::right_to_left(Align::Center)),
+                        .id_salt("toolbar_unified_controls")
+                        .max_rect(full_area)
+                        .layout(Layout::left_to_right(Align::Center)),
                 );
-
-                let mode_labels = ["Licht", "Antraciet", "Donker"];
-                let mut selected_idx = cur_mode;
-                MacSegmentedControl::new(&mode_labels, selected_idx)
-                    .theme(&theme)
-                    .height(control_h)
-                    .show(&mut right_ui, |idx| {
-                        selected_idx = idx;
-                    });
-
-                if selected_idx != cur_mode {
-                    appearance_to_switch = Some(match selected_idx {
-                        0 => MacAppearance::Aqua,
-                        1 => MacAppearance::Anthracite,
-                        _ => MacAppearance::DarkAqua,
-                    });
+                let pill_btn = MacButtonCell::new(status_pill_label)
+                    .selected(yt_ok || drawer_open)
+                    .theme(&theme);
+                if row_ui.add(pill_btn).clicked() {
+                    toggle_drawer = true;
                 }
+                let sync_btn = MacButtonCell::new("Sync Laptop Bridge")
+                    .selected(shell.bridge_connected)
+                    .theme(&theme);
+                if row_ui.add(sync_btn).clicked() {
+                    do_sync_bridge = true;
+                }
+
+                row_ui.with_layout(Layout::right_to_left(Align::Center), |right_ui| {
+                    let mode_labels = ["Licht", "Antraciet", "Donker"];
+                    let mut selected_idx = cur_mode;
+                    MacSegmentedControl::new(&mode_labels, selected_idx)
+                        .theme(&theme)
+                        .height(control_h)
+                        .show(right_ui, |idx| {
+                            selected_idx = idx;
+                        });
+
+                    if selected_idx != cur_mode {
+                        appearance_to_switch = Some(match selected_idx {
+                            0 => MacAppearance::Aqua,
+                            1 => MacAppearance::Anthracite,
+                            _ => MacAppearance::DarkAqua,
+                        });
+                    }
+                });
             }
         });
 
     shell.is_maximized = is_max;
+    if toggle_drawer {
+        shell.show_connection_drawer = !shell.show_connection_drawer;
+    }
+    if do_sync_bridge {
+        let transport = UreqTransport::new(Duration::from_secs(3));
+        if let Err(e) = shell.sync_from_laptop_bridge(&transport) {
+            shell.show_connection_drawer = true;
+            shell.toast_manager.error(e.to_string());
+        }
+    }
     if let Some(new_app) = appearance_to_switch {
         shell.set_appearance(new_app, Some(ui.ctx()));
-    }
-
-    let menu_bar_h = tokens.menu_bar_height;
-    let menu_bar_rect = Rect::from_min_size(
-        pos2(full_rect.min.x, full_rect.min.y + toolbar_h),
-        vec2(full_rect.width(), menu_bar_h),
-    );
-    let mp = ui.painter_at(menu_bar_rect);
-    mp.rect_filled(menu_bar_rect, CornerRadius::ZERO, theme.window_background());
-    mp.line_segment(
-        [
-            pos2(menu_bar_rect.min.x, menu_bar_rect.max.y),
-            pos2(menu_bar_rect.max.x, menu_bar_rect.max.y),
-        ],
-        Stroke::new(1.0, theme.separator()),
-    );
-
-    let mut menu_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt("studio_menu_bar")
-            .max_rect(menu_bar_rect)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    tokens.menu_bar_leading_gap(&mut menu_ui);
-    if let Some(action) = MacMenuBar::new(
-        &shell.menus,
-        &mut shell.open_menu_idx,
-        &mut shell.highlighted_item_idx,
-    )
-    .theme(&theme)
-    .show(&mut menu_ui)
-    {
-        shell.handle_action(&action);
     }
 
     if ui.input_mut(|i| {
@@ -141,7 +145,7 @@ pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: 
     }
 
     Rect::from_min_max(
-        pos2(full_rect.min.x, full_rect.min.y + toolbar_h + menu_bar_h),
+        pos2(full_rect.min.x, full_rect.min.y + toolbar_h),
         full_rect.max,
     )
 }
@@ -222,15 +226,14 @@ pub fn render_center_canvas_and_footer(
     center_ui: &mut egui::Ui,
     theme: &MacTheme,
     tokens: &StudioThemeTokens,
-    active_tab: StudioTab,
-    tab_name: &str,
-    zoom_factor: f32,
+    active_tab: (StudioTab, &str, f32, bool),
     step_ingest: &mut StepIngestCut,
     step_audio: &mut StepAudioZones,
     step_text: &mut StepTextMetadata,
     step_shorts: &mut StepShortsStudio,
     youtube: &mut YouTubeHub,
 ) {
+    let (active_tab, tab_name, zoom_factor, show_connection_drawer) = active_tab;
     let avail_rect = center_ui.available_rect_before_wrap();
     center_ui.painter_at(avail_rect).rect_filled(
         avail_rect,
@@ -257,9 +260,11 @@ pub fn render_center_canvas_and_footer(
         .max_width(avail_rect.width())
         .show(&mut step_ui, |scroll_ui| {
             tokens.panel_gap(scroll_ui);
+            if show_connection_drawer {
+                render_youtube_panel(youtube, step_ingest, scroll_ui, theme, tokens);
+            }
             match active_tab {
                 StudioTab::IngestCut => {
-                    render_youtube_panel(youtube, step_ingest, scroll_ui, theme, tokens);
                     step_ingest.show(scroll_ui, theme, tokens);
                 }
                 StudioTab::AudioZones => {
@@ -290,48 +295,4 @@ pub fn render_center_canvas_and_footer(
     MacCanvasFooter::new(&breadcrumbs, None, zoom_factor)
         .theme(theme)
         .show(&mut footer_ui, footer_rect.width());
-}
-
-impl StudioShell {
-    /// Validates all internal state invariants of the StudioShell and its 4 workflow steps (`GL-1015 Regel 12`, `REQ-KRX-GRD-03`).
-    pub fn validate_invariants(&self) -> Result<(), String> {
-        if self.appearance_idx >= 3 {
-            return Err(format!("StudioShell invalid appearance_idx: {}", self.appearance_idx));
-        }
-        if !self.sidebar_width.is_finite() || !self.inspector_width.is_finite() {
-            return Err("StudioShell non-finite sidebar or inspector width".to_string());
-        }
-        self.i18n.validate().map_err(|e| e.to_string())?;
-        self.step_ingest.validate_invariants()?;
-        self.step_audio.validate_invariants()?;
-        self.step_text.validate_invariants()?;
-        self.step_shorts.validate_invariants()?;
-        Ok(())
-    }
-
-    /// Returns localized human-readable label for the specified studio tab (`REQ-KRX-044-03`).
-    pub fn tab_name(&self, tab: StudioTab) -> &str {
-        match tab {
-            StudioTab::IngestCut => &self.i18n.step1_title,
-            StudioTab::AudioZones => &self.i18n.step2_title,
-            StudioTab::TextMetadata => &self.i18n.step3_title,
-            StudioTab::ShortsStudio => &self.i18n.step4_title,
-        }
-    }
-
-    /// Handles actions triggered from the command palette or menu bar.
-    pub(crate) fn handle_action(&mut self, action: &str) {
-        match action {
-            "tab.1" => self.set_active_tab(StudioTab::IngestCut),
-            "tab.2" => self.set_active_tab(StudioTab::AudioZones),
-            "tab.3" => self.set_active_tab(StudioTab::TextMetadata),
-            "tab.4" => self.set_active_tab(StudioTab::ShortsStudio),
-            "theme.aqua" => self.set_appearance(MacAppearance::Aqua, None),
-            "theme.anthracite" => self.set_appearance(MacAppearance::Anthracite, None),
-            "theme.dark" => self.set_appearance(MacAppearance::DarkAqua, None),
-            "edit.undo" => self.undo(),
-            "edit.redo" => self.redo(),
-            _ => {}
-        }
-    }
 }

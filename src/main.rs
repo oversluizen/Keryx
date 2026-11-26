@@ -116,7 +116,8 @@ fn main() {
                     let mut fonts = egui::FontDefinitions::default();
                     egui_macview::setup_macview_fonts(&mut fonts);
                     cc.egui_ctx.set_fonts(fonts);
-                    let app = StudioApp::new(MacAppearance::Anthracite);
+                    let mut app = StudioApp::new(MacAppearance::Anthracite);
+                    app.try_connect_to_laptop_bridge();
                     Ok(Box::new(app))
                 }),
             )

@@ -40,7 +40,7 @@ rfd = "0.15"
 getrandom = { version = "0.2", features = ["js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window", "XmlHttpRequest"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
@@ -121,6 +121,10 @@ path = "tests/keryx_cloud_and_lifecycle_tests.rs"
 [[test]]
 name = "keryx_apple_studio_and_bridge_tests"
 path = "tests/keryx_apple_studio_and_bridge_tests.rs"
+
+[[test]]
+name = "keryx_laptop_daemon_and_modern_ui_tests"
+path = "tests/keryx_laptop_daemon_and_modern_ui_tests.rs"
 
 [lints.rust]
 unsafe_code = "deny"

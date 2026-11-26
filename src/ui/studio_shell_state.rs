@@ -6,8 +6,7 @@ use crate::config::{I18nCatalog, StudioLocale};
 use crate::domain::RedactionSegment;
 use crate::error::KeryxError;
 use crate::services::{
-    BridgeSessionBundle, HttpTransport, LiveBridgeService, WorkspaceCheckpoint,
-    WorkspaceCheckpointService, WORKSPACE_CHECKPOINT_SCHEMA_VERSION,
+    WorkspaceCheckpoint, WorkspaceCheckpointService, WORKSPACE_CHECKPOINT_SCHEMA_VERSION,
 };
 use crate::ui::studio_shell::{StudioShell, StudioTab};
 use crate::ui::studio_ux_controls::parse_iso8601_to_mac_date;
@@ -245,47 +244,5 @@ impl StudioShell {
     pub fn load_checkpoint_from_path(&mut self, path: &Path) -> Result<(), KeryxError> {
         let cp = WorkspaceCheckpointService::load_checked(path)?;
         self.restore_workspace_checkpoint(&cp)
-    }
-
-    /// Exports a full [`BridgeSessionBundle`] containing the active sermon catalog, 4-step checkpoint, and 64-bar audio waveform (`REQ-KRX-051`).
-    pub fn export_bridge_session_bundle(
-        &self,
-        laptop_hostname: impl Into<String>,
-    ) -> BridgeSessionBundle {
-        BridgeSessionBundle {
-            laptop_hostname: laptop_hostname.into(),
-            church_name: "Evangelische Baptistengemeente Het Baken".to_string(),
-            catalog: self.step_ingest.catalog.clone(),
-            active_checkpoint: self.export_workspace_checkpoint(),
-            waveform_samples: self.step_ingest.waveform_samples.clone(),
-        }
-    }
-
-    /// Applies a validated [`BridgeSessionBundle`] fetched from the Home-Laptop Bridge onto all 4 studio steps (`REQ-KRX-051`).
-    pub fn apply_bridge_session_bundle(
-        &mut self,
-        bundle: &BridgeSessionBundle,
-    ) -> Result<(), KeryxError> {
-        bundle.active_checkpoint.validate()?;
-        self.step_ingest.catalog = bundle.catalog.clone();
-        self.restore_workspace_checkpoint(&bundle.active_checkpoint)?;
-        self.step_ingest.waveform_samples = bundle.waveform_samples.clone();
-        self.step_shorts.refresh_instant_9x16_preview();
-        self.bridge_connected = true;
-        self.bridge_status_nl = format!(
-            "Verbonden met Thuis-Laptop '{}' ({} preken gesynchroniseerd)",
-            bundle.laptop_hostname,
-            bundle.catalog.len()
-        );
-        Ok(())
-    }
-
-    /// Fetches the live session bundle from `self.bridge_url` over `transport` and applies it to the studio (`REQ-KRX-051`).
-    pub fn sync_from_laptop_bridge(
-        &mut self,
-        transport: &dyn HttpTransport,
-    ) -> Result<(), KeryxError> {
-        let bundle = LiveBridgeService::fetch_session_bundle(transport, &self.bridge_url)?;
-        self.apply_bridge_session_bundle(&bundle)
     }
 }

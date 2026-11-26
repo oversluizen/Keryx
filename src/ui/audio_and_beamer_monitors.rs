@@ -12,8 +12,8 @@ use crate::ui::studio_ux_controls::render_step1_player_view;
 use crate::ui::theme::StudioThemeTokens;
 use egui::{Color32, RichText, Ui, Vec2};
 use egui_macview::{
-    MacButtonCell, MacCard, MacLevelIndicator, MacLevelIndicatorStyle, MacPathComponent,
-    MacPathControl, MacTheme, MacThumbnailCell, MacTimelineZone, MacTrimScrubber,
+    MacButtonCell, MacCard, MacLevelIndicator, MacLevelIndicatorStyle, MacTheme, MacThumbnailCell,
+    MacTimelineZone, MacTrimScrubber,
 };
 
 /// Renders the side-by-side 16:9 Beamer Livestream Source Monitor (with Gold/Cyan/Green crop regions)
@@ -126,16 +126,7 @@ pub fn render_timeline_scrubber_section(
         "16:9 Bronmonitor & Twee-Zone Golfvorm-Tijdlijn",
         Some(zone_badge),
     );
-    ui.horizontal(|path_ui| {
-        let script_comp = [MacPathComponent::file(&step.script_path)];
-        MacPathControl::new("script_path_ctrl", &script_comp)
-            .theme(theme)
-            .show(path_ui);
-        let video_comp = [MacPathComponent::file(&step.video_path)];
-        MacPathControl::new("video_path_ctrl", &video_comp)
-            .theme(theme)
-            .show(path_ui);
-    });
+    tokens.row_gap(ui);
 
     let mut zones = vec![
         MacTimelineZone::new(0.0, split_sec, "Zone A: ClosedMic"),
