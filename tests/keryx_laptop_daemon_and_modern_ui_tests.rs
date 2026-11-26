@@ -20,11 +20,12 @@ fn run_headless_frame(ctx: &Context, mut f: impl FnMut(&mut egui::Ui)) {
         )),
         ..Default::default()
     };
-    let _ = ctx.run_ui(raw, |ui| {
+    let mut out = ctx.run_ui(raw, |ui| {
         egui::CentralPanel::default().show(ui, |panel_ui| {
             f(panel_ui);
         });
     });
+    out.textures_delta.clear();
 }
 
 #[test]

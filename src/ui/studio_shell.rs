@@ -134,7 +134,7 @@ impl StudioShell {
         let tab_name = self.tab_name(active_tab).to_string();
         self.youtube.poll();
         let _ = self.poll_bridge_daemon();
-        if self.youtube.is_busy() {
+        if self.youtube.is_busy() || self.bridge_daemon_state.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(HUB_POLL_INTERVAL_MS));
         }
