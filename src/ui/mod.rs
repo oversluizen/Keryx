@@ -3,6 +3,8 @@
 //! Grounded in AppKit design language via `egui-macview` v0.5.0,
 //! adhering to GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300).
 
+pub mod apple_typography;
+pub mod audio_and_beamer_monitors;
 pub mod audio_zones_worker_ui;
 pub mod inspector_panel;
 pub mod media_preview_worker;
@@ -28,6 +30,9 @@ pub mod youtube_jobs;
 pub mod youtube_panel;
 pub mod youtube_publish;
 
+pub use apple_typography::{
+    render_clipped_table_cell, render_screen_header, render_section_header, truncate_cell_text,
+};
 pub use inspector_panel::{render_inspector_panel, InspectorParams};
 pub use media_preview_worker::MediaPreviewWorker;
 pub use shorts_highlights::ShortHighlightSlot;

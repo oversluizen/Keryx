@@ -5,6 +5,7 @@
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
 use crate::domain::{RedactionMode, ShortDurationFitness, TextVideoLinker};
+use crate::ui::apple_typography::{render_clipped_table_cell, render_section_header};
 use crate::ui::step_ingest_cut::StepIngestCut;
 use crate::ui::step_shorts_studio::StepShortsStudio;
 use crate::ui::theme::StudioThemeTokens;
@@ -22,12 +23,13 @@ pub fn render_transcript_selector_section(
     theme: &MacTheme,
     tokens: &StudioThemeTokens,
 ) {
-    ui.label(
-        egui::RichText::new(
-            "Interactieve Tekst <-> Video Selector (Klik in Preektekst voor Kernfragment / Short of Censuur):",
-        )
-        .strong()
-        .color(theme.label()),
+    let seg_badge = format!("{} gesproken segmenten", step.transcript.segments.len());
+    render_section_header(
+        ui,
+        theme,
+        tokens,
+        "Interactief Preektranscript (Teleprompter & Tekst-naar-Video Selector)",
+        Some((&seg_badge, theme.control_accent())),
     );
     tokens.row_gap(ui);
 
@@ -94,20 +96,24 @@ pub fn render_transcript_selector_section(
             .theme(theme)
             .show(scroll_ui, |cell_ui, row, col| {
                 if let Some(m) = matches.get(row) {
-                    let txt = match col {
-                        0 => format!(
-                            "{} - {}",
-                            TextVideoLinker::format_mm_ss(m.start_sec),
-                            TextVideoLinker::format_mm_ss(m.end_sec)
+                    let (txt, mono, max_c) = match col {
+                        0 => (
+                            format!(
+                                "{} - {}",
+                                TextVideoLinker::format_mm_ss(m.start_sec),
+                                TextVideoLinker::format_mm_ss(m.end_sec)
+                            ),
+                            true,
+                            16,
                         ),
-                        _ => m.text.clone(),
+                        _ => (m.text.clone(), false, 88),
                     };
                     let color = if active_seg == Some(m.segment_index) {
                         theme.control_accent()
                     } else {
                         theme.label()
                     };
-                    cell_ui.label(egui::RichText::new(txt).color(color));
+                    render_clipped_table_cell(cell_ui, tokens, &txt, color, mono, max_c);
                 }
             });
         });
@@ -188,7 +194,7 @@ fn render_selection_summary_and_actions(
 
     let has_sel = resolved_res.is_ok();
     ui.horizontal(|btn_ui| {
-        let short_btn = MacButtonCell::new("Maak Short van Tekstselectie (Kernfragment)")
+        let short_btn = MacButtonCell::new("Maak 9:16 Short")
             .enabled(has_sel)
             .selected(step.pending_short_from_text.is_some())
             .theme(theme);
@@ -196,7 +202,7 @@ fn render_selection_summary_and_actions(
             let _ = step.extract_short_from_selected_text();
         }
 
-        let redact_btn = MacButtonCell::new("Censureer Tekstselectie")
+        let redact_btn = MacButtonCell::new("Censureer Selectie")
             .enabled(has_sel)
             .theme(theme);
         if btn_ui.add(redact_btn).clicked() {
@@ -208,14 +214,14 @@ fn render_selection_summary_and_actions(
             let _ = step.redact_selected_text(mode, "Geselecteerd in preektekst");
         }
 
-        let in_btn = MacButtonCell::new("Zet In-punt op Zin")
+        let in_btn = MacButtonCell::new("Zet In-punt")
             .enabled(has_sel)
             .theme(theme);
         if btn_ui.add(in_btn).clicked() {
             let _ = step.snap_in_point_to_selected_text();
         }
 
-        let out_btn = MacButtonCell::new("Zet Uit-punt op Zin")
+        let out_btn = MacButtonCell::new("Zet Uit-punt")
             .enabled(has_sel)
             .theme(theme);
         if btn_ui.add(out_btn).clicked() {
@@ -251,12 +257,12 @@ pub fn render_srt_and_tags_section(
     .theme(theme)
     .show(ui, |cell_ui, row, col| {
         if let Some((start, end, text)) = step.srt_lines.get(row) {
-            let cell_text = match col {
-                0 => start,
-                1 => end,
-                _ => text,
+            let (cell_text, mono, max_c) = match col {
+                0 => (start.as_str(), true, 14),
+                1 => (end.as_str(), true, 14),
+                _ => (text.as_str(), false, 42),
             };
-            cell_ui.label(egui::RichText::new(cell_text).color(theme.label()));
+            render_clipped_table_cell(cell_ui, tokens, cell_text, theme.label(), mono, max_c);
         }
     });
 
@@ -289,41 +295,5 @@ pub fn render_srt_and_tags_section(
         .placeholder("Voeg #hashtag toe...")
         .theme(theme)
         .show(ui);
-    }
-}
-
-impl StepIngestCut {
-    /// Validates internal state invariants of Step 1 (`GL-1015 Regel 12`, `REQ-KRX-GRD-03`).
-    pub fn validate_invariants(&self) -> Result<(), String> {
-        if !self.in_point_sec.is_finite()
-            || !self.out_point_sec.is_finite()
-            || !self.duration_sec.is_finite()
-            || self.in_point_sec < 0.0
-            || self.out_point_sec <= self.in_point_sec
-            || self.duration_sec < self.out_point_sec
-        {
-            return Err(format!(
-                "StepIngestCut invalid bounds: in={} out={} dur={}",
-                self.in_point_sec, self.out_point_sec, self.duration_sec
-            ));
-        }
-        let seg_len = self.transcript.segments.len();
-        if self.selected_transcript_segments.iter().any(|&i| i >= seg_len) {
-            return Err("StepIngestCut selected_transcript_segments out of bounds".to_string());
-        }
-        if !self.redactions.is_empty() {
-            self.build_redaction_plan().map_err(|e| e.to_string())?;
-        }
-        if !self.player_volume.is_finite()
-            || !(0.0..=1.0).contains(&self.player_volume)
-            || !self.player_rate.is_finite()
-            || !(0.5..=2.0).contains(&self.player_rate)
-        {
-            return Err(format!(
-                "StepIngestCut invalid player parameters: volume={} rate={}",
-                self.player_volume, self.player_rate
-            ));
-        }
-        Ok(())
     }
 }

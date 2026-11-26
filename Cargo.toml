@@ -118,6 +118,10 @@ path = "tests/keryx_calibration_and_i18n_tests.rs"
 name = "keryx_cloud_and_lifecycle_tests"
 path = "tests/keryx_cloud_and_lifecycle_tests.rs"
 
+[[test]]
+name = "keryx_apple_studio_and_bridge_tests"
+path = "tests/keryx_apple_studio_and_bridge_tests.rs"
+
 [lints.rust]
 unsafe_code = "deny"
 dead_code = "deny"

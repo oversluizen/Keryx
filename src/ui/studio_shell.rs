@@ -89,6 +89,12 @@ pub struct StudioShell {
     pub locale: StudioLocale,
     /// Active localized UI string and prompt catalog (`REQ-KRX-044-03`).
     pub i18n: I18nCatalog,
+    /// Configured Home-Laptop Live Bridge URL (`http://127.0.0.1:8090` or Cloudflare Tunnel) (`REQ-KRX-051`).
+    pub bridge_url: String,
+    /// Whether the WebAssembly studio is synchronized with a Home-Laptop Live Bridge bundle (`REQ-KRX-051`).
+    pub bridge_connected: bool,
+    /// Dutch status line for the Home-Laptop Live Bridge (`REQ-KRX-051`).
+    pub bridge_status_nl: String,
 }
 
 impl StudioShell {
@@ -132,6 +138,9 @@ impl StudioShell {
             zoom_factor: 1.0,
             locale: StudioLocale::Nl,
             i18n: I18nCatalog::for_locale(StudioLocale::Nl),
+            bridge_url: crate::services::DEFAULT_LAPTOP_BRIDGE_URL.to_string(),
+            bridge_connected: false,
+            bridge_status_nl: "Laptop-Bridge gereed (lokale modus / zondag-demo)".to_string(),
         }
     }
 
@@ -191,6 +200,7 @@ impl StudioShell {
         let prev_in = self.step_ingest.in_point_sec;
         let prev_out = self.step_ingest.out_point_sec;
         let prev_redact_len = self.step_ingest.redactions.len();
+        let prev_split = self.step_audio.zone_split_sec;
         self.poll_step2_audio_worker();
         self.poll_step3_text_worker();
         self.poll_step4_render_worker();
@@ -287,8 +297,19 @@ impl StudioShell {
         } else if (self.step_ingest.in_point_sec - prev_in).abs() > f32::EPSILON
             || (self.step_ingest.out_point_sec - prev_out).abs() > f32::EPSILON
             || self.step_ingest.redactions.len() != prev_redact_len
+            || (self.step_audio.zone_split_sec - prev_split).abs() > f32::EPSILON
         {
-            self.step_audio.invalidate_gate1_and_renders();
+            self.step_ingest.zone_split_sec = self.step_audio.zone_split_sec;
+            self.step_ingest.rebuild_synced_waveform_from_audio_state(
+                self.step_audio.closed_mic_lufs,
+                self.step_audio.open_mic_lufs,
+            );
+            if (self.step_ingest.in_point_sec - prev_in).abs() > f32::EPSILON
+                || (self.step_ingest.out_point_sec - prev_out).abs() > f32::EPSILON
+                || self.step_ingest.redactions.len() != prev_redact_len
+            {
+                self.step_audio.invalidate_gate1_and_renders();
+            }
         }
         self.poll_step2_audio_worker();
         self.poll_step3_text_worker();

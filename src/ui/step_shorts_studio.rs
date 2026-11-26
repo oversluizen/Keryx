@@ -7,6 +7,8 @@
 use crate::config::ShortsConstraintsConfig;
 use crate::domain::ShortDurationFitness;
 use crate::services::Step4RenderWorkerUpdate;
+use crate::ui::apple_typography::render_screen_header;
+use crate::ui::audio_and_beamer_monitors::render_step4_beamer_monitors;
 use crate::ui::inspector_panel::render_socials_and_schedule_section;
 use crate::ui::media_preview_worker::{MediaPreviewWorker, Step4PreviewUpdate};
 use crate::ui::shorts_highlights::ShortHighlightSlot;
@@ -15,10 +17,8 @@ use crate::ui::studio_ux_controls::{
 };
 use crate::ui::theme::StudioThemeTokens;
 use crate::ui::transcript_selector_panel::render_srt_and_tags_section;
-use egui::{Ui, Vec2};
-use egui_macview::{
-    MacButtonCell, MacCard, MacDate, MacPopUpButton, MacSlider, MacTheme, MacThumbnailCell,
-};
+use egui::Ui;
+use egui_macview::{MacButtonCell, MacDate, MacPopUpButton, MacSlider, MacTheme};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
@@ -46,6 +46,10 @@ pub struct StepShortsStudio {
     pub duration_fitness_label: String,
     /// Filesystem path to the rendered 9:16 static preview frame, if generated.
     pub preview_frame_path: Option<String>,
+    /// Decoded `(width, height, rgba8)` 16:9 Beamer source monitor pixels (`640x360`) with colored crop boxes (`REQ-KRX-050`).
+    pub source_overlay_rgba: Option<(u32, u32, Vec<u8>)>,
+    /// Uploaded `egui::TextureHandle` for the 16:9 Beamer source monitor card (`REQ-KRX-050`).
+    pub source_overlay_texture: Option<egui::TextureHandle>,
     /// Decoded `(width, height, rgba8)` 9:16 preview image pixels (`1080x1920`).
     pub preview_frame_rgba: Option<(u32, u32, Vec<u8>)>,
     /// Uploaded `egui::TextureHandle` for the 9:16 preview card.
@@ -138,6 +142,8 @@ impl StepShortsStudio {
             short_duration_sec: dur as f32,
             duration_fitness_label: fitness_label,
             preview_frame_path: None,
+            source_overlay_rgba: None,
+            source_overlay_texture: None,
             preview_frame_rgba: None,
             preview_texture: None,
             preview_status_nl: "Druk op 'Genereer Preview-frame' voor 9:16 weergave".to_string(),
@@ -213,16 +219,20 @@ impl StepShortsStudio {
             ui.ctx().request_repaint();
         }
 
-        ui.label(
-            egui::RichText::new("Stap 4: 9:16 Shorts Studio & 4-Platform Socials Publicatie")
-                .strong()
-                .color(theme.label()),
+        render_screen_header(
+            ui,
+            theme,
+            tokens,
+            "STAP 4",
+            "9:16 Shorts Studio, Beamer Splitscreen & 4-Platform Socials",
+            "Links ziet het beamerteam het 16:9 bronkader (Logo, Dia, Camera-Focus); rechts het 9:16 verticale resultaat.",
         );
         tokens.row_gap(ui);
 
         if !self.shorts_titles.is_empty() {
             ui.label(
                 egui::RichText::new("Geselecteerde Short (1..3 hoogtepunten):")
+                    .size(tokens.font_size_body_pt)
                     .color(theme.secondary_label()),
             );
             let titles_ref: Vec<&str> = self.shorts_titles.iter().map(|s| s.as_str()).collect();
@@ -243,46 +253,15 @@ impl StepShortsStudio {
             self.short_duration_sec.max(0.0),
             self.duration_fitness_label
         );
-        ui.label(egui::RichText::new(clip_info).color(theme.secondary_label()));
+        ui.label(
+            egui::RichText::new(clip_info)
+                .size(tokens.font_size_caption_pt)
+                .monospace()
+                .color(theme.secondary_label()),
+        );
 
         tokens.panel_gap(ui);
-        ui.label(
-            egui::RichText::new("9:16 Stilstaand Preview-frame & Camera X-Focus (%):")
-                .strong()
-                .color(theme.label()),
-        );
-        ui.label(egui::RichText::new(&self.preview_status_nl).color(theme.secondary_label()));
-
-        let preview_size = Vec2::new(tokens.short_preview_width, tokens.short_preview_height);
-        let tex_id = self.preview_texture.as_ref().map(|t| t.id());
-        let uv_rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        MacCard::new()
-            .theme(theme)
-            .width(tokens.short_preview_width)
-            .height(tokens.short_preview_height)
-            .show_content(ui, |card_ui, _| {
-                if let Some(ref path) = self.preview_frame_path {
-                    card_ui.label(
-                        egui::RichText::new(format!("Preview: {path}")).color(theme.system_green()),
-                    );
-                } else {
-                    card_ui.label(
-                        egui::RichText::new(
-                            "Geen preview gegenereerd.\n(Druk op 'Genereer Preview-frame')",
-                        )
-                        .color(theme.secondary_label()),
-                    );
-                }
-                MacThumbnailCell::new()
-                    .theme(theme)
-                    .size(preview_size)
-                    .custom_draw(move |painter, inner_rect| {
-                        if let Some(id) = tex_id {
-                            painter.image(id, inner_rect, uv_rect, egui::Color32::WHITE);
-                        }
-                    })
-                    .show(card_ui);
-            });
+        render_step4_beamer_monitors(self, ui, theme, tokens);
 
         tokens.row_gap(ui);
         render_step4_player_view(self, ui, theme, tokens);
@@ -297,9 +276,10 @@ impl StepShortsStudio {
         tokens.row_gap(ui);
         ui.label(
             egui::RichText::new(format!(
-                "Camera Horizontale Focus: {:.1}%",
+                "Camera Horizontale Focus (Groen kader in 16:9 Bron-Monitor): {:.1}%",
                 self.camera_crop_x_pct
             ))
+            .size(tokens.font_size_body_pt)
             .color(theme.secondary_label()),
         );
         let mut crop_pct = self.camera_crop_x_pct;

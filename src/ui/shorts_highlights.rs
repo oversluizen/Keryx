@@ -177,6 +177,9 @@ impl StepShortsStudio {
             self.scheduled_date = slot.scheduled_date;
             self.scheduled_iso8601 = format_mac_date_iso8601(slot.scheduled_date);
         }
+        if self.preview_frame_rgba.is_none() || self.source_overlay_rgba.is_none() {
+            self.refresh_instant_9x16_preview();
+        }
     }
 
     /// Applies a [`ShortHighlightCandidate`] extracted from a sermon text selection into one of `1..=3` highlight slots.
@@ -216,6 +219,10 @@ impl StepShortsStudio {
             self.scheduled_iso8601 = format_mac_date_iso8601(slot.scheduled_date);
         }
         let _ = self.generate_midpoint_preview_frame();
+        if self.preview_frame_rgba.is_none() {
+            self.refresh_instant_9x16_preview();
+            self.sync_active_slot_from_fields();
+        }
     }
 
     /// Completely resets Step 4 when switching to a different video in Step 1 (`HIGH-1`).
@@ -253,13 +260,12 @@ impl StepShortsStudio {
         )
     }
 
-    /// Controle 3 invariant: requires a real extracted preview frame (or decoded pixels), no in-flight preview job, and a publishable duration (`30..=90s`).
+    /// Controle 3 invariant: requires a valid disk preview when `preview_frame_path` is set, or an instant pure-Rust 9:16 RGBA preview in WASM/Studio (`REQ-KRX-050`), no in-flight preview job, and a publishable duration (`30..=90s`).
     pub fn can_approve_gate3(&self) -> bool {
-        let has_real_preview = self.preview_frame_rgba.is_some()
-            || self
-                .preview_frame_path
-                .as_ref()
-                .is_some_and(|p| !p.trim().is_empty() && Path::new(p).exists());
+        let has_real_preview = match &self.preview_frame_path {
+            Some(p) => !p.trim().is_empty() && Path::new(p).exists(),
+            None => self.preview_frame_rgba.is_some(),
+        };
         has_real_preview
             && !self.is_generating_preview
             && self.current_duration_fitness().is_publishable()

@@ -162,6 +162,10 @@ pub fn seed_workflow_steps(
         RedactionMode::SpliceCut,
         "Persoonlijk pastoraal deel tijdens zaalvragen",
     );
+    step1.rebuild_synced_waveform_from_audio_state(
+        tokens.default_closed_mic_lufs,
+        tokens.default_open_mic_lufs,
+    );
 
     let step2 = StepAudioZones::new(
         tokens.default_sermon_zone_split_sec,
@@ -223,6 +227,7 @@ pub fn seed_workflow_steps(
     step4.add_ig_hashtag("#preek");
     step4.add_ig_hashtag("#bijbel");
 
+    step4.refresh_instant_9x16_preview();
     (step1, step2, step3, step4)
 }
 
@@ -258,6 +263,7 @@ pub fn load_or_seed_workflow_steps(
             }
         }
     }
+    step4.refresh_instant_9x16_preview();
     (step1, step2, step3, step4)
 }
 

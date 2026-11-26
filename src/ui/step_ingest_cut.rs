@@ -6,19 +6,19 @@
 
 use crate::config::ShortsConstraintsConfig;
 use crate::domain::{
-    RedactionMode, RedactionPlan, RedactionSegment, ShortHighlightCandidate, TextVideoLinker,
+    RedactionMode, RedactionSegment, ShortHighlightCandidate, TextVideoLinker,
     TranscriptSearchMatch, VideoCatalogEntry, VideoFilterStatus, VideoLibraryFilter,
 };
 use crate::error::KeryxError;
 use crate::services::WhisperTranscript;
+use crate::ui::apple_typography::render_screen_header;
+use crate::ui::audio_and_beamer_monitors::render_timeline_scrubber_section;
 use crate::ui::media_preview_worker::Step1MediaUpdate;
 use crate::ui::theme::{generate_sample_sermon_waveform, StudioThemeTokens};
 use crate::ui::transcript_selector_panel::render_transcript_selector_section;
-use crate::ui::video_library_panel::{
-    render_redaction_section, render_timeline_scrubber_section, render_video_library_section,
-};
+use crate::ui::video_library_panel::{render_redaction_section, render_video_library_section};
 use egui::Ui;
-use egui_macview::MacTheme;
+use egui_macview::{MacSegmentedControl, MacTheme};
 use std::collections::BTreeSet;
 use std::sync::{mpsc, Arc, Mutex};
 
@@ -102,6 +102,8 @@ pub struct StepIngestCut {
     pub player_rate: f32,
     /// Expanded state of the Pastoral Redaction `MacDisclosureGroup` (`REQ-KRX-041-03`).
     pub redaction_disclosure_open: bool,
+    /// Focused Step 1 sub-workspace tab (`0 = Knip & Transcript Studio`, `1 = Videobibliotheek`, `2 = Pastorale Censuur`) (`REQ-KRX-048`).
+    pub workspace_mode_idx: usize,
 }
 
 impl StepIngestCut {
@@ -156,6 +158,7 @@ impl StepIngestCut {
             player_muted: false,
             player_rate: 1.0,
             redaction_disclosure_open: true,
+            workspace_mode_idx: 0,
         }
     }
 
@@ -277,69 +280,53 @@ impl StepIngestCut {
         self.persist_active_step1_edits_to_catalog();
     }
 
-    /// Validates and adds an intermediate pastoral redaction / censorship interval.
-    pub fn add_redaction(
-        &mut self,
-        start_sec: f32,
-        end_sec: f32,
-        mode: RedactionMode,
-        reason: impl Into<String>,
-    ) -> Result<(), KeryxError> {
-        let (s64, e64) = (start_sec as f64, end_sec as f64);
-        let mut candidate: Vec<RedactionSegment> = self
-            .redactions
-            .iter()
-            .filter(|seg| {
-                (seg.start_sec - s64).abs() > f64::EPSILON
-                    || (seg.end_sec - e64).abs() > f64::EPSILON
-            })
-            .cloned()
-            .collect();
-        candidate.push(RedactionSegment {
-            start_sec: s64,
-            end_sec: e64,
-            mode,
-            reason: reason.into(),
-        });
-        self.redactions = RedactionPlan::new(
-            self.in_point_sec as f64,
-            self.out_point_sec as f64,
-            candidate,
-        )?
-        .segments;
-        self.persist_active_step1_edits_to_catalog();
-        Ok(())
-    }
-
-    /// Removes a redaction segment by index if within bounds.
-    pub fn remove_redaction(&mut self, index: usize) {
-        if index < self.redactions.len() {
-            self.redactions.remove(index);
-            self.persist_active_step1_edits_to_catalog();
-        }
-    }
-
-    /// Builds a validated [`RedactionPlan`] from current outer boundaries and redaction intervals.
-    pub fn build_redaction_plan(&self) -> Result<RedactionPlan, KeryxError> {
-        RedactionPlan::new(
-            self.in_point_sec as f64,
-            self.out_point_sec as f64,
-            self.redactions.clone(),
-        )
-    }
-
-    /// Renders Step 1: Video Library, Timeline Scrubber + Live Frame Preview, Interactive Text <-> Video Selector, and Pastoral Redaction.
+    /// Renders Step 1 with Apple Pro Studio hierarchy and a calm 3-sub-tab workspace (`REQ-KRX-048`).
     pub fn show(&mut self, ui: &mut Ui, theme: &MacTheme, tokens: &StudioThemeTokens) {
         self.poll_media_updates(Some(ui.ctx()));
         if self.is_inspecting_media {
             ui.ctx().request_repaint();
         }
-        render_video_library_section(self, ui, theme, tokens);
+        render_screen_header(
+            ui,
+            theme,
+            tokens,
+            "STAP 1",
+            "Preek-Opname, Tijdlijn & Teleprompter Studio",
+            "Selecteer een zin in het preektranscript om direct te knippen, een 9:16 Short te maken of een naam te dempen.",
+        );
         tokens.row_gap(ui);
-        render_timeline_scrubber_section(self, ui, theme, tokens);
-        tokens.row_gap(ui);
-        render_transcript_selector_section(self, ui, theme, tokens);
-        tokens.row_gap(ui);
-        render_redaction_section(self, ui, theme, tokens);
+
+        let lib_tab = format!("2. Videobibliotheek ({})", self.catalog.len());
+        let red_tab = format!("3. Pastorale Censuur ({})", self.redactions.len());
+        let sub_tabs = [
+            "1. Knip & Transcript Studio",
+            lib_tab.as_str(),
+            red_tab.as_str(),
+        ];
+        let mut cur_mode = self.workspace_mode_idx.min(2);
+        MacSegmentedControl::new(&sub_tabs, cur_mode)
+            .theme(theme)
+            .height(tokens.toolbar_control_height)
+            .show(ui, |idx| {
+                cur_mode = idx;
+            });
+        self.workspace_mode_idx = cur_mode;
+        tokens.panel_gap(ui);
+
+        match self.workspace_mode_idx {
+            1 => {
+                render_video_library_section(self, ui, theme, tokens);
+            }
+            2 => {
+                render_timeline_scrubber_section(self, ui, theme, tokens);
+                tokens.panel_gap(ui);
+                render_redaction_section(self, ui, theme, tokens);
+            }
+            _ => {
+                render_timeline_scrubber_section(self, ui, theme, tokens);
+                tokens.panel_gap(ui);
+                render_transcript_selector_section(self, ui, theme, tokens);
+            }
+        }
     }
 }

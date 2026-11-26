@@ -141,6 +141,15 @@ impl ChurchProfile {
         Ok(profile)
     }
 
+    /// Loads `config/church_profile.json` from disk or falls back to the compile-time embedded profile (`REQ-KRX-050`, WASM-safe).
+    pub fn load_or_embedded() -> Option<Self> {
+        Self::load_from_path(Path::new("config/church_profile.json"))
+            .ok()
+            .or_else(|| {
+                serde_json::from_str::<Self>(include_str!("../../config/church_profile.json")).ok()
+            })
+    }
+
     /// Validates required fields and normative church profile invariants.
     pub fn validate(&self) -> Result<(), KeryxError> {
         if self.profile_id.trim().is_empty() {

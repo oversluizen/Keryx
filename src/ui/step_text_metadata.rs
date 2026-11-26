@@ -5,6 +5,7 @@
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
 use crate::services::Step3TextWorkerUpdate;
+use crate::ui::apple_typography::{render_clipped_table_cell, render_screen_header};
 use crate::ui::inspector_panel::render_podcast_rss_section;
 use crate::ui::theme::StudioThemeTokens;
 use crate::ui::youtube_publish::PublishAction;
@@ -111,22 +112,28 @@ impl StepTextMetadata {
 
     /// Renders the Step 3 Text, YouTube Metadata, and Podcast RSS interface.
     pub fn show(&mut self, ui: &mut Ui, theme: &MacTheme, tokens: &StudioThemeTokens) {
-        ui.label(
-            egui::RichText::new("Stap 3: Uitgeschreven Preektekst, YouTube & Podcast RSS")
-                .strong()
-                .color(theme.label()),
+        render_screen_header(
+            ui,
+            theme,
+            tokens,
+            "STAP 3",
+            "Uitgeschreven Preektekst, YouTube & Podcast Syndicatie",
+            "Lokale AI-uitlijning (Ollama qwen3.5:9b / gemma4) zet het gesproken woord om in leesbare Markdown, hoofdstukken en RSS 2.0.",
         );
         tokens.row_gap(ui);
 
         ui.horizontal(|top_row| {
-            let align_btn =
-                MacButtonCell::new("Lijn Preektekst & Metadata Uit (Ollama qwen3.5:9b / gemma4)")
-                    .enabled(!self.is_aligning)
-                    .theme(theme);
+            let align_btn = MacButtonCell::new("Start AI-Uitlijning (Ollama)")
+                .enabled(!self.is_aligning)
+                .theme(theme);
             if top_row.add(align_btn).clicked() {
                 self.pending_align_request = true;
             }
-            top_row.label(egui::RichText::new(&self.status_nl).color(theme.secondary_label()));
+            top_row.label(
+                egui::RichText::new(&self.status_nl)
+                    .size(tokens.font_size_caption_pt)
+                    .color(theme.secondary_label()),
+            );
         });
         tokens.row_gap(ui);
 
@@ -204,8 +211,8 @@ impl StepTextMetadata {
         .theme(theme)
         .show(ui, |cell_ui, row, col| {
             if let Some((q, a)) = self.qa_pairs.get(row) {
-                cell_ui
-                    .label(egui::RichText::new(if col == 0 { q } else { a }).color(theme.label()));
+                let txt = if col == 0 { q } else { a };
+                render_clipped_table_cell(cell_ui, tokens, txt, theme.label(), false, 44);
             }
         });
     }
@@ -270,9 +277,12 @@ impl StepTextMetadata {
         .theme(theme)
         .show(ui, |cell_ui, row, col| {
             if let Some((tc, title)) = self.chapters.get(row) {
-                cell_ui.label(
-                    egui::RichText::new(if col == 0 { tc } else { title }).color(theme.label()),
-                );
+                let (txt, mono, max_c) = if col == 0 {
+                    (tc.as_str(), true, 12)
+                } else {
+                    (title.as_str(), false, 44)
+                };
+                render_clipped_table_cell(cell_ui, tokens, txt, theme.label(), mono, max_c);
             }
         });
 

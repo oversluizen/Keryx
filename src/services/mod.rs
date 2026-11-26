@@ -5,6 +5,7 @@ pub mod audio_restoration_worker;
 pub mod credential_store;
 pub mod ffmpeg_runner;
 pub mod http_transport;
+pub mod live_bridge;
 pub mod media_inspector;
 pub mod oauth_login;
 pub mod oauth_token;
@@ -37,6 +38,7 @@ pub use ffmpeg_runner::{FfmpegServiceTrait, LoudnessSample, ProcessFfmpegRunner}
 pub use http_transport::{
     HttpBody, HttpMethod, HttpRequest, HttpResponse, HttpTransport, UreqTransport,
 };
+pub use live_bridge::{BridgeSessionBundle, LiveBridgeService, DEFAULT_LAPTOP_BRIDGE_URL};
 pub use media_inspector::{MediaInspector, MediaProbeMetadata};
 pub use oauth_login::{
     build_authorize_url, open_system_browser, parse_redirect_request_line, pkce_challenge,

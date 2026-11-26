@@ -1,6 +1,7 @@
 //! Domain logic for audio restoration, metadata, transcripts, and shorts composition.
 
 pub mod audio_zones;
+pub mod beamer_demo_renderer;
 pub mod calibration_wizard;
 pub mod metadata_builder;
 pub mod redaction;

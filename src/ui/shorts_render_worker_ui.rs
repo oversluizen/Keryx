@@ -59,12 +59,48 @@ impl StepShortsStudio {
         self.sync_active_slot_from_fields();
     }
 
-    /// Updates the horizontal camera crop focus percentage, invalidating any stale preview/render and resetting `gate3_approved`.
+    /// Updates the horizontal camera crop focus percentage, invalidating any stale preview/render, refreshing the realtime pure-Rust 9:16 Beamer splitscreen preview (`REQ-KRX-050`), and resetting `gate3_approved`.
     pub fn set_camera_crop_x_pct(&mut self, pct: f32) {
         if (self.camera_crop_x_pct - pct).abs() > f32::EPSILON {
             self.camera_crop_x_pct = pct;
             self.clear_preview_and_gate3();
+            self.refresh_instant_9x16_preview();
             self.sync_active_slot_from_fields();
+        }
+    }
+
+    /// Synthesizes both the `640x360` 16:9 Beamer livestream source monitor (with Gold/Cyan/Green crop overlays)
+    /// and the `1080x1920` 9:16 vertical Short splitscreen preview in pure Rust (`REQ-KRX-050`).
+    pub fn refresh_instant_9x16_preview(&mut self) {
+        let Some(profile) = ChurchProfile::load_or_embedded() else {
+            return;
+        };
+        let slide_title = self
+            .shorts_titles
+            .get(self.selected_short_idx)
+            .map(|s| s.as_str())
+            .unwrap_or("EBG Het Baken — Preekfragment");
+        let subtitle_line = self
+            .srt_lines
+            .first()
+            .map(|(_, _, txt)| txt.as_str())
+            .unwrap_or(&self.caption);
+        if let Ok((src_rgba, out_rgba)) =
+            crate::domain::ShortsCompositor::render_beamer_demo_pair_rgba(
+                &profile,
+                self.camera_crop_x_pct,
+                slide_title,
+                subtitle_line,
+            )
+        {
+            self.source_overlay_rgba = Some(src_rgba);
+            self.source_overlay_texture = None;
+            self.preview_frame_rgba = Some(out_rgba);
+            self.preview_texture = None;
+            self.preview_status_nl = format!(
+                "Live Beamer Splitscreen Actief (16:9 Bron -> 9:16 Short, Camera X-Focus {:.0}%)",
+                self.camera_crop_x_pct
+            );
         }
     }
 

@@ -126,6 +126,14 @@ pub struct StudioThemeTokens {
     pub library_scroll_max_height: f32,
     /// Maximum viewport height of the Step 1 transcript selector scroll area (260.0pt).
     pub transcript_scroll_max_height: f32,
+    /// Apple AppKit Large Title font size (`20.0pt` SemiBold) (`REQ-KRX-048`).
+    pub font_size_large_title_pt: f32,
+    /// Apple AppKit Section Header / Title 3 font size (`15.0pt` SemiBold) (`REQ-KRX-048`).
+    pub font_size_section_header_pt: f32,
+    /// Apple AppKit Body / Table Cell font size (`13.0pt` Regular) (`REQ-KRX-048`).
+    pub font_size_body_pt: f32,
+    /// Apple AppKit Caption / Timecode / Metadata Badge font size (`11.0pt` Monospace) (`REQ-KRX-048`).
+    pub font_size_caption_pt: f32,
     /// 64-sample normalized audio waveform profile for sermons.
     pub sample_waveform: Vec<f32>,
 }
@@ -220,8 +228,12 @@ impl Default for StudioThemeTokens {
             third_sermon_in_sec: 60.0,
             third_sermon_out_sec: 2340.0,
             third_sermon_zone_split_sec: 240.0,
-            library_scroll_max_height: 84.0,
-            transcript_scroll_max_height: 110.0,
+            library_scroll_max_height: 220.0,
+            transcript_scroll_max_height: 250.0,
+            font_size_large_title_pt: 20.0,
+            font_size_section_header_pt: 15.0,
+            font_size_body_pt: 13.0,
+            font_size_caption_pt: 11.0,
             sample_waveform: generate_sample_sermon_waveform(),
         }
     }

@@ -5,6 +5,7 @@
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
 use crate::services::{AudioPreviewPlayer, Step2AudioWorkerUpdate};
+use crate::ui::apple_typography::{render_screen_header, render_section_header};
 use crate::ui::theme::StudioThemeTokens;
 use egui::Ui;
 use egui_macview::{
@@ -166,18 +167,29 @@ impl StepAudioZones {
 
     /// Renders the Audio Zones and Loudness Restoration monitoring interface.
     pub fn show(&mut self, ui: &mut Ui, theme: &MacTheme, tokens: &StudioThemeTokens) {
-        ui.label(
-            egui::RichText::new("Stap 2: Twee-Zone Audio-Analyse & DSP Restauratie")
-                .strong()
-                .color(theme.label()),
+        render_screen_header(
+            ui,
+            theme,
+            tokens,
+            "STAP 2",
+            "Twee-Zone Audio-Analyse & EBU R128 Restauratie",
+            "Vergelijk het ruwe kerkzaalgeluid (A) met de herstelde twee-zone preekmix (B) zonder pompend dynaudnorm-effect.",
         );
         tokens.row_gap(ui);
 
-        let zone_info = format!(
-            "Gedetecteerde Zone-overgang: {:.1}s (Zone A: ClosedMic -> Zone B: OpenMic)  |  {}",
-            self.zone_split_sec, self.status_nl
+        let split_badge = format!("Zone-Split op {:.1}s", self.zone_split_sec);
+        render_section_header(
+            ui,
+            theme,
+            tokens,
+            "Automatische Microfoon-Overgang & 10s A/B Vergelijking",
+            Some((&split_badge, theme.control_accent())),
         );
-        ui.label(egui::RichText::new(zone_info).color(theme.secondary_label()));
+        ui.label(
+            egui::RichText::new(&self.status_nl)
+                .size(tokens.font_size_caption_pt)
+                .color(theme.secondary_label()),
+        );
         tokens.row_gap(ui);
 
         ui.horizontal(|act_ui| {
