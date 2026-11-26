@@ -2,16 +2,104 @@
 
 use crate::config::{I18nCatalog, KeryxConfig, PathsConfig, StudioLocale};
 use crate::services::{LaptopBridgeDaemon, ServiceStatusReport, UreqTransport};
+use crate::ui::youtube_panel::render_youtube_panel;
 use crate::ui::{
     StepAudioZones, StepIngestCut, StepShortsStudio, StepTextMetadata, StudioShell, StudioTab,
     StudioThemeTokens, YouTubeHub,
 };
+use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect};
 use egui_macview::{
     theme::{MacAppearance, WindowControlsStyle},
-    MacCommandPalette, MacTheme, MacToastManager, NSMenu, NSUndoManager,
+    MacCanvasFooter, MacCommandPalette, MacScrollView, MacTheme, MacToastManager, NSMenu,
+    NSUndoManager,
 };
 use std::path::Path;
 use std::time::Duration;
+
+/// Formats uppercase section headers with optical tracking without intermediate allocations.
+pub fn format_tracked_small_caps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for (wi, word) in text.split_whitespace().enumerate() {
+        if wi > 0 {
+            out.push_str("   ");
+        }
+        for (ci, ch) in word.chars().enumerate() {
+            if ci > 0 {
+                out.push('\u{2009}');
+            }
+            out.extend(ch.to_uppercase());
+        }
+    }
+    out
+}
+
+/// Renders the center scrollable step canvas and the 24pt AppKit canvas footer.
+pub fn render_center_canvas_and_footer(
+    center_ui: &mut egui::Ui,
+    theme: &MacTheme,
+    tokens: &StudioThemeTokens,
+    active_tab: (StudioTab, &str, f32, bool),
+    step_ingest: &mut StepIngestCut,
+    step_audio: &mut StepAudioZones,
+    step_text: &mut StepTextMetadata,
+    step_shorts: &mut StepShortsStudio,
+    youtube: &mut YouTubeHub,
+) {
+    let (active_tab, tab_name, zoom_factor, show_connection_drawer) = active_tab;
+    let avail_rect = center_ui.available_rect_before_wrap();
+    center_ui.painter_at(avail_rect).rect_filled(
+        avail_rect,
+        CornerRadius::ZERO,
+        theme.control_background(),
+    );
+
+    let footer_h = tokens.canvas_footer_height;
+    let scroll_h = avail_rect.height() - footer_h;
+    let scroll_rect = Rect::from_min_size(avail_rect.min, vec2(avail_rect.width(), scroll_h));
+
+    let mut step_ui = center_ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("studio_step_canvas")
+            .max_rect(scroll_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+
+    MacScrollView::new("studio_center_scroll")
+        .theme(theme)
+        .vertical(true)
+        .horizontal(false)
+        .max_height(scroll_h)
+        .max_width(avail_rect.width())
+        .show(&mut step_ui, |scroll_ui| {
+            tokens.panel_gap(scroll_ui);
+            if show_connection_drawer {
+                render_youtube_panel(youtube, step_ingest, scroll_ui, theme, tokens);
+            }
+            match active_tab {
+                StudioTab::IngestCut => step_ingest.show(scroll_ui, theme, tokens),
+                StudioTab::AudioZones => step_audio.show(scroll_ui, theme, tokens),
+                StudioTab::TextMetadata => step_text.show(scroll_ui, theme, tokens),
+                StudioTab::ShortsStudio => step_shorts.show(scroll_ui, theme, tokens),
+            }
+            tokens.panel_gap(scroll_ui);
+        });
+
+    let footer_rect = Rect::from_min_size(
+        pos2(avail_rect.min.x, avail_rect.max.y - footer_h),
+        vec2(avail_rect.width(), footer_h),
+    );
+    let mut footer_ui = center_ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("studio_canvas_footer_ui")
+            .max_rect(footer_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+
+    let breadcrumbs = ["Keryx Studio v2.0", tab_name];
+    MacCanvasFooter::new(&breadcrumbs, None, zoom_factor)
+        .theme(theme)
+        .show(&mut footer_ui, footer_rect.width());
+}
 
 /// Top-level eframe application wrapper running the Keryx Studio desktop and WebAssembly experience.
 pub struct StudioApp {
@@ -113,6 +201,8 @@ impl StudioShell {
             bridge_status_nl: "Laptop-Bridge gereed (lokale modus / zondag-demo)".to_string(),
             show_connection_drawer: false,
             bridge_daemon_state: None,
+            cinema_layout_mode: true,
+            studio_version_badge: "Keryx Studio v2.0 — Apple Cinema Edition".to_string(),
         }
     }
 

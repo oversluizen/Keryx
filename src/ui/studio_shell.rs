@@ -99,6 +99,10 @@ pub struct StudioShell {
     /// Shared state handle when an embedded [`crate::services::LaptopBridgeDaemon`] is attached (`REQ-KRX-053`).
     pub bridge_daemon_state:
         Option<std::sync::Arc<std::sync::Mutex<crate::services::BridgeDaemonState>>>,
+    /// Whether the spacious full-width Keryx v2.0 Modern Apple Cinema Studio layout is active (`REQ-KRX-058`).
+    pub cinema_layout_mode: bool,
+    /// Visible version & edition badge rendered in the Unified Apple Topbar (`REQ-KRX-058`).
+    pub studio_version_badge: String,
 }
 
 impl StudioShell {
@@ -178,65 +182,79 @@ impl StudioShell {
         let mut do_redo = false;
         let mut tab_to_switch = None;
 
-        MacSplitView::with_pos(
-            "studio_left_split",
-            MacSplitOrientation::Horizontal,
-            &mut left_split_pos,
-        )
-        .theme(&theme)
-        .min_first(tokens.sidebar_min_width)
-        .max_first(tokens.sidebar_max_width)
-        .min_second(min_center_w + tokens.inspector_min_width)
-        .show(
-            &mut work_ui,
-            |sidebar_ui| {
-                render_sidebar_panel(
-                    sidebar_ui,
-                    &theme,
-                    &tokens,
-                    active_tab,
-                    &service_status,
-                    services_ok,
-                    &mut tab_to_switch,
-                );
-            },
-            |body_ui| {
-                MacSplitView::with_pos(
-                    "studio_right_split",
-                    MacSplitOrientation::Horizontal,
-                    &mut right_split_pos,
-                )
-                .theme(&theme)
-                .min_first(min_center_w)
-                .min_second(tokens.inspector_min_width)
-                .show(
-                    body_ui,
-                    |center_ui| {
-                        render_center_canvas_and_footer(
-                            center_ui,
-                            &theme,
-                            &tokens,
-                            (active_tab, &tab_name, zoom_factor, show_connection_drawer),
-                            step_ingest,
-                            step_audio,
-                            step_text,
-                            step_shorts,
-                            youtube,
-                        );
-                    },
-                    |inspector_ui| {
-                        render_inspector_panel(
-                            inspector_ui,
-                            &theme,
-                            &tokens,
-                            inspector_params,
-                            &mut do_undo,
-                            &mut do_redo,
-                        );
-                    },
-                );
-            },
-        );
+        if self.cinema_layout_mode {
+            render_center_canvas_and_footer(
+                &mut work_ui,
+                &theme,
+                &tokens,
+                (active_tab, &tab_name, zoom_factor, show_connection_drawer),
+                step_ingest,
+                step_audio,
+                step_text,
+                step_shorts,
+                youtube,
+            );
+        } else {
+            MacSplitView::with_pos(
+                "studio_left_split",
+                MacSplitOrientation::Horizontal,
+                &mut left_split_pos,
+            )
+            .theme(&theme)
+            .min_first(tokens.sidebar_min_width)
+            .max_first(tokens.sidebar_max_width)
+            .min_second(min_center_w + tokens.inspector_min_width)
+            .show(
+                &mut work_ui,
+                |sidebar_ui| {
+                    render_sidebar_panel(
+                        sidebar_ui,
+                        &theme,
+                        &tokens,
+                        active_tab,
+                        &service_status,
+                        services_ok,
+                        &mut tab_to_switch,
+                    );
+                },
+                |body_ui| {
+                    MacSplitView::with_pos(
+                        "studio_right_split",
+                        MacSplitOrientation::Horizontal,
+                        &mut right_split_pos,
+                    )
+                    .theme(&theme)
+                    .min_first(min_center_w)
+                    .min_second(tokens.inspector_min_width)
+                    .show(
+                        body_ui,
+                        |center_ui| {
+                            render_center_canvas_and_footer(
+                                center_ui,
+                                &theme,
+                                &tokens,
+                                (active_tab, &tab_name, zoom_factor, show_connection_drawer),
+                                step_ingest,
+                                step_audio,
+                                step_text,
+                                step_shorts,
+                                youtube,
+                            );
+                        },
+                        |inspector_ui| {
+                            render_inspector_panel(
+                                inspector_ui,
+                                &theme,
+                                &tokens,
+                                inspector_params,
+                                &mut do_undo,
+                                &mut do_redo,
+                            );
+                        },
+                    );
+                },
+            );
+        }
 
         if self.step_ingest.active_video_id != prev_video_id {
             self.sync_steps_from_active_video();

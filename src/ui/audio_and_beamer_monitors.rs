@@ -4,6 +4,8 @@
 //! - SPEC-003 §2.2 & §2.3 (`REQ-KRX-049`, `REQ-KRX-050`)
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
+use crate::config::{ChurchProfile, TimeScales};
+use crate::domain::{ShortsCompositor, TextVideoLinker};
 use crate::ui::apple_typography::render_section_header;
 use crate::ui::media_preview_worker::MediaPreviewWorker;
 use crate::ui::step_ingest_cut::StepIngestCut;
@@ -15,6 +17,42 @@ use egui_macview::{
     MacButtonCell, MacCard, MacLevelIndicator, MacLevelIndicatorStyle, MacTheme, MacThumbnailCell,
     MacTimelineZone, MacTrimScrubber,
 };
+
+impl StepIngestCut {
+    /// Synthesizes a live `640x360` 16:9 HD sermon broadcast monitor frame into `playhead_frame_rgba`
+    /// so the Step 1 video monitor is always alive and never an empty gray rectangle (`REQ-KRX-057`).
+    pub fn refresh_live_16x9_monitor_frame(&mut self) {
+        let Some(profile) = ChurchProfile::load_or_embedded() else {
+            return;
+        };
+        let sermon_title = self
+            .catalog
+            .iter()
+            .find(|e| e.video_id == self.active_video_id)
+            .map(|e| format!("{} — {}", e.title_and_scripture(), e.speaker))
+            .unwrap_or_else(|| "EBG Het Baken — Kerkdienst".to_string());
+        let active_idx =
+            TextVideoLinker::segment_index_at_time(&self.transcript, self.playhead_sec as f64)
+                .or_else(|| self.selected_transcript_segments.iter().next().copied())
+                .unwrap_or(0);
+        let spoken_line = self
+            .transcript
+            .segments
+            .get(active_idx)
+            .map(|s| s.text.as_str())
+            .unwrap_or("Evangelische Baptistengemeente Het Baken");
+        let default_focus = TimeScales::percent_divisor() * 0.5;
+        if let Ok((src_16x9_rgba, _)) = ShortsCompositor::render_beamer_demo_pair_rgba(
+            &profile,
+            default_focus,
+            &sermon_title,
+            spoken_line,
+        ) {
+            self.playhead_frame_rgba = Some(src_16x9_rgba);
+            self.playhead_texture = None;
+        }
+    }
+}
 
 /// Renders the side-by-side 16:9 Beamer Livestream Source Monitor (with Gold/Cyan/Green crop regions)
 /// and the 9:16 Vertical Short Splitscreen Monitor (`1080x1920`) for Step 4 (`REQ-KRX-050`).
@@ -162,6 +200,7 @@ pub fn render_timeline_scrubber_section(
     }
     if scrub_resp.playhead_dragged {
         step.sync_transcript_to_playhead();
+        step.refresh_live_16x9_monitor_frame();
         step.trigger_frame_if_idle();
     }
 
@@ -174,34 +213,39 @@ pub fn render_timeline_scrubber_section(
         step.out_point_sec - step.in_point_sec,
         step.redactions.len()
     );
-    ui.horizontal(|prev_ui| {
-        let tex_id = step.playhead_texture.as_ref().map(|t| t.id());
-        let uv_rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    let tex_id = step.playhead_texture.as_ref().map(|t| t.id());
+    let uv_rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    MacCard::new().theme(theme).show_content(ui, |monitor_ui, _| {
+        monitor_ui.label(
+            RichText::new("16:9 HD Kerkdienst-Videomonitor (EBG Het Baken Live Canvas)")
+                .size(tokens.font_size_caption_pt)
+                .strong()
+                .color(theme.control_accent()),
+        );
         MacThumbnailCell::new()
             .theme(theme)
             .size(Vec2::new(
+                tokens.short_preview_width * 2.0,
                 tokens.short_preview_height * 0.5,
-                tokens.short_preview_width * 0.5,
             ))
             .custom_draw(move |painter, inner_rect| {
                 if let Some(id) = tex_id {
                     painter.image(id, inner_rect, uv_rect, Color32::WHITE);
                 }
             })
-            .show(prev_ui);
-        prev_ui.vertical(|info_ui| {
-            ui_render_audio_sync_card(
-                step,
-                info_ui,
-                theme,
-                tokens,
-                &summary_text,
-                raw_dbfs,
-                restored_dbfs,
-            );
-            render_step1_player_view(step, info_ui, theme, tokens);
-        });
+            .show(monitor_ui);
+        render_step1_player_view(step, monitor_ui, theme, tokens);
     });
+    tokens.row_gap(ui);
+    ui_render_audio_sync_card(
+        step,
+        ui,
+        theme,
+        tokens,
+        &summary_text,
+        raw_dbfs,
+        restored_dbfs,
+    );
 }
 
 /// Renders the Step 1 audio-synced playhead card and continuous VU meter (`REQ-KRX-049`).

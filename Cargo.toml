@@ -126,6 +126,10 @@ path = "tests/keryx_apple_studio_and_bridge_tests.rs"
 name = "keryx_laptop_daemon_and_modern_ui_tests"
 path = "tests/keryx_laptop_daemon_and_modern_ui_tests.rs"
 
+[[test]]
+name = "keryx_v2_cinema_studio_tests"
+path = "tests/keryx_v2_cinema_studio_tests.rs"
+
 [lints.rust]
 unsafe_code = "deny"
 dead_code = "deny"

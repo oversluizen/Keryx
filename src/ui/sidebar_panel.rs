@@ -4,38 +4,16 @@
 //! - SPEC-001 `TC-KRX-018`
 //! - GL-1015 (Zero Magic Numbers, Zero Hardcoded Colors, eSLOC < 300)
 
-use crate::services::UreqTransport;
-use crate::ui::step_audio_zones::StepAudioZones;
-use crate::ui::step_ingest_cut::StepIngestCut;
-use crate::ui::step_shorts_studio::StepShortsStudio;
-use crate::ui::step_text_metadata::StepTextMetadata;
+use crate::services::{BridgeRemoteCommand, LiveBridgeService, UreqTransport};
 use crate::ui::studio_shell::{StudioShell, StudioTab};
 use crate::ui::theme::StudioThemeTokens;
-use crate::ui::youtube_hub::YouTubeHub;
-use crate::ui::youtube_panel::render_youtube_panel;
-use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect, Stroke, StrokeKind};
+use egui::{pos2, vec2, Align, CornerRadius, Layout, Rect, RichText, Stroke, StrokeKind};
 use egui_macview::{
-    theme::MacAppearance, MacButtonCell, MacCanvasFooter, MacOutlineView, MacScrollView,
-    MacSegmentedControl, MacTheme, MacToolbar,
+    theme::MacAppearance, MacButtonCell, MacOutlineView, MacSegmentedControl, MacTheme, MacToolbar,
 };
 use std::time::Duration;
 
-/// Formats uppercase section headers with optical tracking without intermediate allocations.
-pub fn format_tracked_small_caps(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 3);
-    for (wi, word) in text.split_whitespace().enumerate() {
-        if wi > 0 {
-            out.push_str("   ");
-        }
-        for (ci, ch) in word.chars().enumerate() {
-            if ci > 0 {
-                out.push('\u{2009}');
-            }
-            out.extend(ch.to_uppercase());
-        }
-    }
-    out
-}
+pub use crate::ui::studio_app::{format_tracked_small_caps, render_center_canvas_and_footer};
 
 /// Renders the outer window background, compact toolbar, menu bar, and command palette shortcuts.
 pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: Rect) -> Rect {
@@ -54,20 +32,30 @@ pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: 
     let toolbar_rect = Rect::from_min_size(full_rect.min, vec2(full_rect.width(), toolbar_h));
 
     let mut appearance_to_switch = None;
+    let mut tab_to_switch = None;
     let mut is_max = shell.is_maximized;
     let cur_mode = shell.appearance_idx;
+    let cur_tab_idx = match shell.active_tab {
+        StudioTab::IngestCut => 0,
+        StudioTab::AudioZones => 1,
+        StudioTab::TextMetadata => 2,
+        StudioTab::ShortsStudio => 3,
+    };
     let control_h = tokens.toolbar_control_height;
     let yt_ok = shell.youtube_is_connected();
     let drawer_open = shell.show_connection_drawer;
+    let catalog_count = shell.step_ingest.catalog.len();
     let status_pill_label = if yt_ok {
-        "● YouTube: EBG Het Baken  |  Laptop Actief"
-    } else if shell.bridge_connected {
-        "● Laptop Verbonden  |  Klik voor YouTube Login"
+        format!("● YouTube: EBG Het Baken ({catalog_count} preken)")
+    } else if shell.youtube.login_required {
+        "🔑 Log Nu In bij YouTube (Google Browser)".to_string()
     } else {
-        "● Verbind met Laptop & YouTube (Poort 8090)"
+        format!("● Laptop Studio ({catalog_count} preken) — Verbind YouTube")
     };
+    let mut click_primary_yt = false;
     let mut toggle_drawer = false;
     let mut do_sync_bridge = false;
+    let version_badge = shell.studio_version_badge.clone();
 
     MacToolbar::new("")
         .id("keryx_main_toolbar")
@@ -84,17 +72,51 @@ pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: 
                         .max_rect(full_area)
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                let pill_btn = MacButtonCell::new(status_pill_label)
-                    .selected(yt_ok || drawer_open)
+                row_ui.label(
+                    RichText::new(&version_badge)
+                        .size(tokens.font_size_body_pt)
+                        .strong()
+                        .color(theme.control_accent()),
+                );
+                let pill_btn = MacButtonCell::new(&status_pill_label)
+                    .selected(yt_ok)
                     .theme(&theme);
                 if row_ui.add(pill_btn).clicked() {
-                    toggle_drawer = true;
+                    click_primary_yt = true;
                 }
-                let sync_btn = MacButtonCell::new("Sync Laptop Bridge")
+                let sync_btn = MacButtonCell::new("⟳ Sync Laptop")
                     .selected(shell.bridge_connected)
                     .theme(&theme);
                 if row_ui.add(sync_btn).clicked() {
                     do_sync_bridge = true;
+                }
+                let drawer_btn = MacButtonCell::new("⚙ Verbinding")
+                    .selected(drawer_open)
+                    .theme(&theme);
+                if row_ui.add(drawer_btn).clicked() {
+                    toggle_drawer = true;
+                }
+
+                let step_labels = [
+                    "1. Preek & Teleprompter",
+                    "2. Audio-Herstel (-16 LUFS)",
+                    "3. Tekst & YouTube",
+                    "4. 9:16 Beamer & Shorts",
+                ];
+                let mut sel_step = cur_tab_idx;
+                MacSegmentedControl::new(&step_labels, sel_step)
+                    .theme(&theme)
+                    .height(control_h)
+                    .show(&mut row_ui, |idx| {
+                        sel_step = idx;
+                    });
+                if sel_step != cur_tab_idx {
+                    tab_to_switch = Some(match sel_step {
+                        0 => StudioTab::IngestCut,
+                        1 => StudioTab::AudioZones,
+                        2 => StudioTab::TextMetadata,
+                        _ => StudioTab::ShortsStudio,
+                    });
                 }
 
                 row_ui.with_layout(Layout::right_to_left(Align::Center), |right_ui| {
@@ -119,6 +141,23 @@ pub fn render_top_chrome(shell: &mut StudioShell, ui: &mut egui::Ui, full_rect: 
         });
 
     shell.is_maximized = is_max;
+    if let Some(new_tab) = tab_to_switch {
+        shell.set_active_tab(new_tab);
+    }
+    if click_primary_yt {
+        if shell.youtube.config.is_some() {
+            shell.youtube.connect(true);
+        } else {
+            let transport = UreqTransport::new(Duration::from_secs(3));
+            let _ = LiveBridgeService::send_remote_command(
+                &transport,
+                &shell.bridge_url,
+                &BridgeRemoteCommand::TriggerYouTubeLogin,
+            );
+            let _ = shell.sync_from_laptop_bridge(&transport);
+        }
+        shell.show_connection_drawer = true;
+    }
     if toggle_drawer {
         shell.show_connection_drawer = !shell.show_connection_drawer;
     }
@@ -219,80 +258,4 @@ pub fn render_sidebar_panel(
                 }
             }
         });
-}
-
-/// Renders the center scrollable step canvas and the 24pt AppKit canvas footer.
-pub fn render_center_canvas_and_footer(
-    center_ui: &mut egui::Ui,
-    theme: &MacTheme,
-    tokens: &StudioThemeTokens,
-    active_tab: (StudioTab, &str, f32, bool),
-    step_ingest: &mut StepIngestCut,
-    step_audio: &mut StepAudioZones,
-    step_text: &mut StepTextMetadata,
-    step_shorts: &mut StepShortsStudio,
-    youtube: &mut YouTubeHub,
-) {
-    let (active_tab, tab_name, zoom_factor, show_connection_drawer) = active_tab;
-    let avail_rect = center_ui.available_rect_before_wrap();
-    center_ui.painter_at(avail_rect).rect_filled(
-        avail_rect,
-        CornerRadius::ZERO,
-        theme.control_background(),
-    );
-
-    let footer_h = tokens.canvas_footer_height;
-    let scroll_h = avail_rect.height() - footer_h;
-    let scroll_rect = Rect::from_min_size(avail_rect.min, vec2(avail_rect.width(), scroll_h));
-
-    let mut step_ui = center_ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt("studio_step_canvas")
-            .max_rect(scroll_rect)
-            .layout(Layout::top_down(Align::Min)),
-    );
-
-    MacScrollView::new("studio_center_scroll")
-        .theme(theme)
-        .vertical(true)
-        .horizontal(false)
-        .max_height(scroll_h)
-        .max_width(avail_rect.width())
-        .show(&mut step_ui, |scroll_ui| {
-            tokens.panel_gap(scroll_ui);
-            if show_connection_drawer {
-                render_youtube_panel(youtube, step_ingest, scroll_ui, theme, tokens);
-            }
-            match active_tab {
-                StudioTab::IngestCut => {
-                    step_ingest.show(scroll_ui, theme, tokens);
-                }
-                StudioTab::AudioZones => {
-                    step_audio.show(scroll_ui, theme, tokens);
-                }
-                StudioTab::TextMetadata => {
-                    step_text.show(scroll_ui, theme, tokens);
-                }
-                StudioTab::ShortsStudio => {
-                    step_shorts.show(scroll_ui, theme, tokens);
-                }
-            }
-            tokens.panel_gap(scroll_ui);
-        });
-
-    let footer_rect = Rect::from_min_size(
-        pos2(avail_rect.min.x, avail_rect.max.y - footer_h),
-        vec2(avail_rect.width(), footer_h),
-    );
-    let mut footer_ui = center_ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt("studio_canvas_footer_ui")
-            .max_rect(footer_rect)
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-
-    let breadcrumbs = ["Keryx Studio", tab_name];
-    MacCanvasFooter::new(&breadcrumbs, None, zoom_factor)
-        .theme(theme)
-        .show(&mut footer_ui, footer_rect.width());
 }

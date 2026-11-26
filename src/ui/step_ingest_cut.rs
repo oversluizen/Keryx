@@ -186,6 +186,7 @@ impl StepIngestCut {
             .find(|e| e.video_id == video_id)?
             .clone();
         self.reset_and_inspect_loaded_video(&mut entry);
+        self.refresh_live_16x9_monitor_frame();
         Some(entry)
     }
 
@@ -207,6 +208,7 @@ impl StepIngestCut {
             self.auto_scroll_to_segment(first_idx);
             if let Some(seg) = self.transcript.segments.get(first_idx) {
                 self.playhead_sec = seg.start as f32;
+                self.refresh_live_16x9_monitor_frame();
                 self.trigger_frame_if_idle();
             }
         }
@@ -323,9 +325,10 @@ impl StepIngestCut {
                 render_redaction_section(self, ui, theme, tokens);
             }
             _ => {
-                render_timeline_scrubber_section(self, ui, theme, tokens);
-                tokens.panel_gap(ui);
-                render_transcript_selector_section(self, ui, theme, tokens);
+                ui.columns(2, |cols| {
+                    render_timeline_scrubber_section(self, &mut cols[0], theme, tokens);
+                    render_transcript_selector_section(self, &mut cols[1], theme, tokens);
+                });
             }
         }
     }

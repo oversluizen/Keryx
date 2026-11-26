@@ -227,6 +227,7 @@ pub fn seed_workflow_steps(
     step4.add_ig_hashtag("#preek");
     step4.add_ig_hashtag("#bijbel");
 
+    step1.refresh_live_16x9_monitor_frame();
     step4.refresh_instant_9x16_preview();
     (step1, step2, step3, step4)
 }
@@ -263,6 +264,7 @@ pub fn load_or_seed_workflow_steps(
             }
         }
     }
+    step1.refresh_live_16x9_monitor_frame();
     step4.refresh_instant_9x16_preview();
     (step1, step2, step3, step4)
 }

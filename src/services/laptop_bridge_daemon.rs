@@ -1,9 +1,11 @@
-//! Embedded Non-Blocking HTTP/CORS Bridge Daemon (`LaptopBridgeDaemon`, `SPEC-004` / `REQ-KRX-053`).
+//! Embedded Non-Blocking HTTP/CORS Bridge Daemon & Static WebApp Server (`LaptopBridgeDaemon`, `SPEC-004` & `SPEC-005`).
 //!
-//! Runs inside `keryx.exe` on the pastor's laptop (`http://127.0.0.1:8090` by default) so the
-//! GitHub Pages WebAssembly frontend (`https://oversluizen.github.io/Keryx/`) can read the laptop's
-//! live YouTube OAuth2 upload connection, `sermons.db` catalog, and 64-bar audio waveform, and can
-//! send remote edit/publish commands back to the laptop.
+//! Runs inside `keryx.exe` on the pastor's laptop (`http://127.0.0.1:8090` by default) so:
+//! 1. Opening `http://127.0.0.1:8090/` in any browser serves the compiled WebAssembly Studio (`dist/`)
+//!    directly from the laptop (zero CDN delay, zero Mixed-Content blocks).
+//! 2. Both `http://127.0.0.1:8090/` and `https://oversluizen.github.io/Keryx/` can read the laptop's
+//!    live YouTube OAuth2 upload connection, `sermons.db` catalog (237 sermons), and 64-bar audio waveform,
+//!    and can send remote edit/login/publish commands back to the laptop.
 
 use crate::error::KeryxError;
 #[cfg(not(target_arch = "wasm32"))]
@@ -13,6 +15,7 @@ use crate::services::live_bridge::{BridgeDaemonState, BridgeSessionBundle};
 use std::io::{Read, Write};
 #[cfg(not(target_arch = "wasm32"))]
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -32,7 +35,7 @@ const MAX_HTTP_REQ_BYTES: usize = 262_144;
 #[cfg(not(target_arch = "wasm32"))]
 const SOCKET_IO_TIMEOUT_MS: u64 = 2_000;
 
-/// Running HTTP/CORS Bridge Daemon bound to a localhost port on the laptop (`REQ-KRX-053`).
+/// Running HTTP/CORS Bridge Daemon & Static WebApp Server bound to a localhost port (`REQ-KRX-053` & `REQ-KRX-056`).
 pub struct LaptopBridgeDaemon {
     base_url: String,
     state: Arc<Mutex<BridgeDaemonState>>,
@@ -42,11 +45,20 @@ pub struct LaptopBridgeDaemon {
 }
 
 impl LaptopBridgeDaemon {
-    /// Binds a non-blocking HTTP/CORS Bridge server on `bind_addr` (e.g. `"127.0.0.1:8090"` or `"127.0.0.1:0"`).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Binds a non-blocking HTTP/CORS Bridge server on `bind_addr`, serving static WebApp files from `"dist"`.
     pub fn start_on(
         bind_addr: &str,
         initial_bundle: BridgeSessionBundle,
+    ) -> Result<Self, KeryxError> {
+        Self::start_with_static_dir(bind_addr, initial_bundle, Path::new("dist"))
+    }
+
+    /// Binds a non-blocking HTTP/CORS Bridge server on `bind_addr`, serving static WebApp files from `static_dir` (`REQ-KRX-056`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_with_static_dir(
+        bind_addr: &str,
+        initial_bundle: BridgeSessionBundle,
+        static_dir: &Path,
     ) -> Result<Self, KeryxError> {
         let listener = TcpListener::bind(bind_addr).map_err(|e| {
             KeryxError::Validation(format!(
@@ -58,11 +70,12 @@ impl LaptopBridgeDaemon {
         let base_url = format!("http://127.0.0.1:{}", local_addr.port());
         let state = Arc::new(Mutex::new(BridgeDaemonState::new(initial_bundle)));
         let stop_flag = Arc::new(AtomicBool::new(false));
+        let static_root = static_dir.to_path_buf();
 
         let thread_state = Arc::clone(&state);
         let thread_stop = Arc::clone(&stop_flag);
         let worker = thread::spawn(move || {
-            run_accept_loop(listener, thread_state, thread_stop);
+            run_accept_loop(listener, thread_state, thread_stop, static_root);
         });
 
         Ok(Self {
@@ -75,10 +88,12 @@ impl LaptopBridgeDaemon {
 
     /// Stub constructor on `wasm32` targets where the browser acts as the HTTP client rather than the TCP listener.
     #[cfg(target_arch = "wasm32")]
-    pub fn start_on(
+    pub fn start_with_static_dir(
         bind_addr: &str,
         initial_bundle: BridgeSessionBundle,
+        _static_dir: &Path,
     ) -> Result<Self, KeryxError> {
+        let _ = PathBuf::new();
         Ok(Self {
             base_url: format!("http://{bind_addr}"),
             state: Arc::new(Mutex::new(BridgeDaemonState::new(initial_bundle))),
@@ -117,6 +132,7 @@ fn run_accept_loop(
     listener: TcpListener,
     state: Arc<Mutex<BridgeDaemonState>>,
     stop_flag: Arc<AtomicBool>,
+    static_root: PathBuf,
 ) {
     while !stop_flag.load(Ordering::SeqCst) {
         match listener.accept() {
@@ -125,7 +141,7 @@ fn run_accept_loop(
                     stream.set_read_timeout(Some(Duration::from_millis(SOCKET_IO_TIMEOUT_MS)));
                 let _ =
                     stream.set_write_timeout(Some(Duration::from_millis(SOCKET_IO_TIMEOUT_MS)));
-                handle_http_client(&mut stream, &state);
+                handle_http_client(&mut stream, &state, &static_root);
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(ACCEPT_POLL_SLEEP_MS));
@@ -138,7 +154,11 @@ fn run_accept_loop(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn handle_http_client(stream: &mut TcpStream, state: &Arc<Mutex<BridgeDaemonState>>) {
+fn handle_http_client(
+    stream: &mut TcpStream,
+    state: &Arc<Mutex<BridgeDaemonState>>,
+    static_root: &Path,
+) {
     let mut buf = vec![0_u8; MAX_HTTP_REQ_BYTES];
     let mut total_read = 0_usize;
     let mut header_end_opt = None;
@@ -177,24 +197,29 @@ fn handle_http_client(stream: &mut TcpStream, state: &Arc<Mutex<BridgeDaemonStat
     let request_line = lines.next().unwrap_or_default();
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
-    let path = parts.next().unwrap_or_default();
-
+    let raw_path = parts.next().unwrap_or_default();
+    let clean_path = raw_path.split('?').next().unwrap_or(raw_path);
     if method.eq_ignore_ascii_case("OPTIONS") {
-        let _ = write_cors_response(stream, 204, "No Content", "");
+        let _ = write_cors_bytes_response(stream, 204, "No Content", "application/json", b"");
         return;
     }
-
-    if method.eq_ignore_ascii_case("GET") && path.starts_with("/api/bridge/session") {
+    if method.eq_ignore_ascii_case("GET") && clean_path.starts_with("/api/bridge/session") {
         let json_body = state
             .lock()
             .ok()
             .and_then(|st| serde_json::to_string(&st.latest_bundle).ok())
             .unwrap_or_else(|| "{}".to_string());
-        let _ = write_cors_response(stream, 200, "OK", &json_body);
+        let _ = write_cors_bytes_response(
+            stream,
+            200,
+            "OK",
+            "application/json; charset=utf-8",
+            json_body.as_bytes(),
+        );
         return;
     }
 
-    if method.eq_ignore_ascii_case("POST") && path.starts_with("/api/bridge/command") {
+    if method.eq_ignore_ascii_case("POST") && clean_path.starts_with("/api/bridge/command") {
         let body_slice = header_end_opt
             .and_then(|pos| req_text.get(pos..))
             .unwrap_or_default()
@@ -212,7 +237,13 @@ fn handle_http_client(stream: &mut TcpStream, state: &Arc<Mutex<BridgeDaemonStat
                     message_nl: "Opdracht ontvangen en ingepland op Laptop-Bridge".to_string(),
                 };
                 let body = serde_json::to_string(&ack).unwrap_or_default();
-                let _ = write_cors_response(stream, 200, "OK", &body);
+                let _ = write_cors_bytes_response(
+                    stream,
+                    200,
+                    "OK",
+                    "application/json; charset=utf-8",
+                    body.as_bytes(),
+                );
             }
             Err(e) => {
                 let ack = BridgeCommandAck {
@@ -220,60 +251,85 @@ fn handle_http_client(stream: &mut TcpStream, state: &Arc<Mutex<BridgeDaemonStat
                     message_nl: format!("Ongeldige opdracht JSON: {e}"),
                 };
                 let body = serde_json::to_string(&ack).unwrap_or_default();
-                let _ = write_cors_response(stream, 400, "Bad Request", &body);
+                let _ = write_cors_bytes_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    "application/json; charset=utf-8",
+                    body.as_bytes(),
+                );
             }
         }
         return;
     }
 
-    let _ = write_cors_response(
+    if method.eq_ignore_ascii_case("GET") && !clean_path.starts_with("/api/") {
+        let rel = clean_path.trim_start_matches('/');
+        let file_name = if rel.is_empty() { "index.html" } else { rel };
+        if !file_name.contains("..") {
+            let candidate = static_root.join(file_name);
+            if let Ok(bytes) = std::fs::read(&candidate) {
+                let content_type = if file_name.ends_with(".html") {
+                    "text/html; charset=utf-8"
+                } else if file_name.ends_with(".js") {
+                    "application/javascript; charset=utf-8"
+                } else if file_name.ends_with(".wasm") {
+                    "application/wasm"
+                } else if file_name.ends_with(".css") {
+                    "text/css; charset=utf-8"
+                } else {
+                    "application/octet-stream"
+                };
+                let _ = write_cors_bytes_response(stream, 200, "OK", content_type, &bytes);
+                return;
+            }
+        }
+    }
+
+    let _ = write_cors_bytes_response(
         stream,
         404,
         "Not Found",
-        "{\"error\":\"Onbekend Keryx Bridge endpoint\"}",
+        "application/json; charset=utf-8",
+        b"{\"error\":\"Onbekend Keryx Bridge endpoint\"}",
     );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn find_double_crlf(bytes: &[u8]) -> Option<usize> {
-    bytes
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|p| p + 4)
+    bytes.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_content_length(headers: &str) -> usize {
-    for line in headers.lines() {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                if let Ok(len) = v.trim().parse::<usize>() {
-                    return len;
-                }
-            }
-        }
-    }
-    0
+    headers
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+        .unwrap_or(0)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_cors_response(
+fn write_cors_bytes_response(
     stream: &mut TcpStream,
     status: u16,
     reason: &str,
-    body: &str,
+    content_type: &str,
+    body: &[u8],
 ) -> std::io::Result<()> {
-    let resp = format!(
+    let header = format!(
         "HTTP/1.1 {status} {reason}\r\n\
-         Content-Type: application/json; charset=utf-8\r\n\
+         Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
+         Cache-Control: no-store, no-cache, must-revalidate\r\n\
          Access-Control-Allow-Origin: *\r\n\
          Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
          Access-Control-Allow-Headers: Content-Type, Authorization\r\n\
-         Connection: close\r\n\r\n\
-         {body}",
+         Connection: close\r\n\r\n",
         body.len()
     );
-    stream.write_all(resp.as_bytes())?;
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
     stream.flush()
 }

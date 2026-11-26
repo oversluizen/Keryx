@@ -12,6 +12,7 @@ pub mod transcript_align;
 pub mod video_library;
 
 pub use audio_zones::{AudioZone, AudioZoneDetector, AudioZoneKind};
+pub use beamer_demo_renderer::{BEAMER_MONITOR_PREVIEW_H, BEAMER_MONITOR_PREVIEW_W};
 pub use calibration_wizard::CalibrationWizardState;
 pub use metadata_builder::{ChapterItem, MetadataBuilder};
 pub use redaction::{RedactionMode, RedactionPlan, RedactionSegment};
